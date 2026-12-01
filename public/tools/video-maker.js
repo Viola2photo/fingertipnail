@@ -14,9 +14,9 @@
   'use strict';
 
   const FORMATS = {
-    square: { key: 'square', label: '方形 1:1', use: '網站／蝦皮', w: 1080, h: 1080, dur: 10, bitrate: 900000, safeX: 0.14, safeTop: 0.1, safeBottom: 0.1 },
+    square: { key: 'square', label: '方形 1:1', use: '網站／蝦皮', w: 1080, h: 1080, dur: 10, bitrate: 900000, safeX: 0.13, safeTop: 0.045, safeBottom: 0.045 },
     vertical: { key: 'vertical', label: '直式 9:16', use: 'IG Reels／Shorts', w: 1080, h: 1920, dur: 12, bitrate: 3000000, safeX: 0.08, safeTop: 0.14, safeBottom: 0.24 },
-    landscape: { key: 'landscape', label: '橫式 16:9', use: 'YouTube', w: 1920, h: 1080, dur: 12, bitrate: 3500000, safeX: 0.07, safeTop: 0.1, safeBottom: 0.1 },
+    landscape: { key: 'landscape', label: '橫式 16:9', use: 'YouTube', w: 1920, h: 1080, dur: 12, bitrate: 3500000, safeX: 0.06, safeTop: 0.08, safeBottom: 0.08 },
   };
   const FPS = 30;
   const LOOP_TAIL = 0.7; // 最後淡回開頭的秒數
@@ -286,8 +286,33 @@
     }
   }
 
-  function drawScene(ctx, W, H, imgs, plan, shots, t) {
+  // 直式、橫式：照片放在置中的方形「舞台」裡，旁邊是同一張照片的柔焦底色，
+  // 字卡就能放在舞台外的空白處，不會蓋到手和甲片。方形（網站）維持滿版。
+  function stageOf(W, H, plan, withCaption = true) {
+    if (plan.kind === 'editorial' || plan.template === 'editorial') return null;
+    if (W === H) { // 方形：有字卡時照片稍微內縮，下方留一條放字；不放字卡就滿版
+      if (!withCaption) return null;
+      return { x: W * 0.06, y: H * 0.04, w: W * 0.88, h: H * 0.79 };
+    }
+    if (H > W) { const w = W * 0.92; return { x: (W - w) / 2, y: H * 0.25, w, h: w }; }
+    const h = H * 0.9, side = (plan.seed % 2) ? 'left' : 'right';
+    return { x: side === 'right' ? W * 0.07 : W - W * 0.07 - h, y: (H - h) / 2, w: h, h };
+  }
+  const softCache = new WeakMap();
+  function softOf(img) { // 縮到很小再放大＝便宜的模糊
+    let c = softCache.get(img);
+    if (!c) {
+      c = document.createElement('canvas'); c.width = 24; c.height = Math.max(8, Math.round(24 * img.height / img.width));
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      softCache.set(img, c);
+    }
+    return c;
+  }
+
+  function drawScene(ctx, W, H, imgs, plan, shots, t, withCaption = true) {
     ctx.fillStyle = CREAM; ctx.fillRect(0, 0, W, H);
+    const stage = stageOf(W, H, plan, withCaption);
+    const r = Math.min(W, H) * 0.025;
     for (const s of shots) {
       if (t < s.start || t > s.end) continue;
       const local = (t - s.start) / (s.end - s.start);
@@ -302,10 +327,21 @@
         const x = clipW * W * 1.25;
         ctx.beginPath(); ctx.rect(0, 0, x, H); ctx.clip();
       }
-      drawShot(ctx, W, H, imgs, s, local, plan);
+      if (!stage) drawShot(ctx, W, H, imgs, s, local, plan);
+      else {
+        ctx.imageSmoothingQuality = 'high';
+        drawCover(ctx, softOf(imgs[s.img % imgs.length]), 0, 0, W, H, { z: 1.1, fx: 0.5, fy: 0.5 });
+        ctx.fillStyle = 'rgba(246,239,233,0.55)'; ctx.fillRect(0, 0, W, H);
+        ctx.save();
+        roundRect(ctx, stage.x, stage.y, stage.w, stage.h, r); ctx.clip();
+        ctx.translate(stage.x, stage.y);
+        drawShot(ctx, stage.w, stage.h, imgs, s, local, plan);
+        ctx.restore();
+      }
       ctx.restore();
     }
   }
+
 
   // ---------- 字卡 ----------
   const FONT_TITLE = '"Noto Serif TC", "Songti TC", "PMingLiU", serif';
@@ -350,86 +386,166 @@
     return best > 0 ? [chars.slice(0, best).join('').replace(/[，,]$/, ''), chars.slice(best).join('')] : lines;
   }
 
-  function drawCaption(ctx, fmt, plan, cap, alpha) {
-    if (!cap || alpha <= 0 || !(cap.title || cap.sub || cap.kicker)) return;
+  // ---------- 字卡：三段（小標／款名／一句話）輪流出現，放在畫面邊緣較空的位置 ----------
+  const SEG_FONTS = {
+    kicker: (base) => ({ size: base * 0.028, font: (z) => `500 ${z}px ${FONT_SUB}`, spacing: 0.22, lines: 1 }),
+    title: (base) => ({ size: base * 0.044, font: (z) => `600 ${z}px ${FONT_TITLE}`, spacing: 0, lines: 1 }),
+    sub: (base) => ({ size: base * 0.03, font: (z) => `400 ${z}px ${FONT_SUB}`, spacing: 0, lines: 3 }),
+  };
+  const SEG_MAXW = { square: 0.74, vertical: 0.8, landscape: 0.3 };
+
+  function segmentsOf(cap) {
+    if (!cap) return [];
+    return ['kicker', 'title', 'sub'].filter((k) => String(cap[k] || '').trim()).map((k) => ({ kind: k, text: String(cap[k]).trim() }));
+  }
+
+  // 量出一段文字的行數與框的大小
+  function measureSeg(ctx, fmt, plan, seg) {
+    const base = Math.min(fmt.w, fmt.h);
+    const f = SEG_FONTS[seg.kind](base);
+    const editorial = plan.captionPos === 'margin';
+    let maxW = fmt.w * SEG_MAXW[fmt.key];
+    if (editorial) { const r = editorialRect(fmt.w, fmt.h); maxW = fmt.w > fmt.h ? fmt.w - (r.x + r.w) - base * 0.14 : r.w; }
+    ctx.save();
+    ctx.font = f.font(f.size);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${f.size * f.spacing}px`;
+    let lines = seg.kind === 'sub' ? wrap(ctx, seg.text, maxW, fmt.key === 'square' ? 2 : f.lines) : wrap(ctx, seg.text, maxW, 1);
+    if (lines.length === 2) lines = balance(ctx, seg.text, maxW);
+    const textW = Math.max(...lines.map((l) => ctx.measureText(l).width));
+    ctx.restore();
+    const lineH = f.size * 1.45;
+    const padX = editorial ? 0 : base * 0.026, padY = editorial ? 0 : base * 0.018;
+    return { f, lines, lineH, textW, padX, padY, w: textW + padX * 2, h: lines.length * lineH + padY * 2 - f.size * 0.3 };
+  }
+
+  // 依畫面內容挑位置：在邊緣的幾個候選位置中，選「紋理最少、離中央主體最遠」的地方，避免遮到手和甲片
+  const idOf = (() => { const m = new WeakMap(); let n = 0; return (o) => { if (!m.has(o)) m.set(o, ++n); return m.get(o); }; })();
+  const layoutCache = new WeakMap();
+  function energyMap(fmt, imgs, plan, shots, t) {
+    const S = 200 / Math.max(fmt.w, fmt.h);
+    const w = Math.max(8, Math.round(fmt.w * S)), h = Math.max(8, Math.round(fmt.h * S));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.scale(w / fmt.w, h / fmt.h);
+    drawScene(x, fmt.w, fmt.h, imgs, plan, shots, t);
+    const d = x.getImageData(0, 0, w, h).data;
+    const lum = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) lum[i] = d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11;
+    const e = new Float32Array(w * h); let total = 0;
+    for (let yy = 1; yy < h - 1; yy++) for (let xx = 1; xx < w - 1; xx++) {
+      const i = yy * w + xx;
+      const v = Math.abs(lum[i + 1] - lum[i - 1]) + Math.abs(lum[i + w] - lum[i - w]);
+      e[i] = v; total += v;
+    }
+    return { e, w, h, sx: w / fmt.w, sy: h / fmt.h, mean: total / (w * h) || 1 };
+  }
+  function candidates(fmt, box, stage) {
     const { w: W, h: H } = fmt;
-    const base = Math.min(W, H);
+    const sx = W * fmt.safeX, top = H * fmt.safeTop, bottom = H - H * fmt.safeBottom - box.h;
+    const xs = { left: sx, center: (W - box.w) / 2, right: W - sx - box.w };
+    const list = [];
+    if (stage && H >= W) { // 直式、方形：舞台上下的空白帶
+      const bands = [[top, stage.y], [stage.y + stage.h, H - H * fmt.safeBottom]].filter(([a, b]) => b - a >= box.h);
+      for (const [a, b] of bands) for (const [ax, x] of Object.entries(xs)) list.push({ x, y: (a + b - box.h) / 2, align: ax });
+    }
+    if (stage && W > H) { // 橫式：舞台旁邊的空白帶
+      const bands = [[sx, stage.x], [stage.x + stage.w, W - sx]].filter(([a, b]) => b - a >= box.w);
+      for (const [a, b] of bands) for (const y of [top, (H - box.h) / 2, bottom]) list.push({ x: (a + b - box.w) / 2, y, align: 'center' });
+    }
+    if (list.length) return list; // 有空白帶就只放在空白帶，保證不蓋到照片
+    for (const [ax, x] of Object.entries(xs)) { list.push({ x, y: top, align: ax }); list.push({ x, y: bottom, align: ax }); }
+    if (W > H) { list.push({ x: xs.left, y: (H - box.h) / 2, align: 'left' }); list.push({ x: xs.right, y: (H - box.h) / 2, align: 'right' }); }
+    return list;
+  }
+  function layoutFor(ctx, fmt, imgs, plan, cap) {
+    const segs = segmentsOf(cap);
+    let byPlan = layoutCache.get(plan);
+    if (!byPlan) { byPlan = new Map(); layoutCache.set(plan, byPlan); }
+    const key = `${fmt.key}|${idOf(imgs)}|${document.fonts ? document.fonts.status : ''}|${segs.map((s) => s.text).join('\u0001')}`;
+    if (byPlan.has(key)) return byPlan.get(key);
+
+    const start = 0.8, end = fmt.dur - LOOP_TAIL - 0.5;
+    const slot = segs.length ? (end - start) / segs.length : 0;
+    const shots = timeline(plan, fmt.dur);
+    const editorial = plan.captionPos === 'margin';
+    let prev = null;
+    const items = segs.map((seg, i) => {
+      const box = measureSeg(ctx, fmt, plan, seg);
+      const t0 = start + i * slot, t1 = t0 + slot;
+      let pos;
+      if (editorial) {
+        const r = editorialRect(fmt.w, fmt.h), base = Math.min(fmt.w, fmt.h);
+        pos = fmt.w > fmt.h ? { x: r.x + r.w + base * 0.07, y: (fmt.h - box.h) / 2, align: 'left' } : { x: r.x, y: r.y + r.h + base * 0.07, align: 'left' };
+      } else {
+        // 這段字出現期間取三個時間點，加總紋理，避免鏡頭移動後才蓋到款式
+        const maps = [0.2, 0.5, 0.8].map((k) => energyMap(fmt, imgs, plan, shots, t0 + slot * k));
+        let best = null;
+        for (const c of candidates(fmt, box, stageOf(fmt.w, fmt.h, plan))) {
+          let score = 0;
+          for (const m of maps) {
+            const x0 = Math.max(0, Math.floor(c.x * m.sx)), x1 = Math.min(m.w, Math.ceil((c.x + box.w) * m.sx));
+            const y0 = Math.max(0, Math.floor(c.y * m.sy)), y1 = Math.min(m.h, Math.ceil((c.y + box.h) * m.sy));
+            let sum = 0, n = 0;
+            for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) { sum += m.e[yy * m.w + xx]; n++; }
+            score += (n ? sum / n : 0) / m.mean;
+          }
+          score /= maps.length;
+          // 越靠近畫面中央（通常是手和甲片）越扣分
+          const cx = (c.x + box.w / 2) / fmt.w - 0.5, cy = (c.y + box.h / 2) / fmt.h - 0.5;
+          score += 0.9 * (1 - Math.min(1, Math.hypot(cx, cy) / 0.7));
+          if (prev && prev.align === c.align && Math.abs(prev.y - c.y) < 2) score -= 0.08; // 位置穩定一點
+          if (!best || score < best.score) best = { ...c, score };
+        }
+        pos = best;
+      }
+      prev = pos;
+      return { seg, box, pos, t0, t1 };
+    });
+    byPlan.set(key, items);
+    return items;
+  }
+
+  function drawSegment(ctx, fmt, plan, item, alpha) {
+    const { box, pos } = item;
+    const base = Math.min(fmt.w, fmt.h);
     const editorial = plan.captionPos === 'margin';
     const style = plan.captionStyle || 'bar';
     const bar = BARS[plan.bar] || BARS.cream;
-    // 字級：手機上也好讀
-    const kSize = base * 0.027, tSize = base * 0.058, sSize = base * 0.038;
-    const pad = editorial ? 0 : base * 0.035;
-    let x, maxW, align = plan.captionAlign;
-    let color = editorial ? INK : style === 'bar' ? bar.text : INK;
-
+    const ink = !editorial && style === 'ink';
     ctx.save();
     ctx.globalAlpha = alpha;
+    if (!editorial && style === 'bar') {
+      ctx.fillStyle = bar.fill;
+      roundRect(ctx, pos.x, pos.y, box.w, box.h, Math.min(box.h / 2, base * 0.02));
+      ctx.fill();
+    }
+    ctx.fillStyle = editorial || ink ? INK : bar.text;
     ctx.textBaseline = 'alphabetic';
-    let editorialTop = 0;
-    if (editorial) {
-      const r = editorialRect(W, H);
-      align = 'left';
-      if (W > H) { x = r.x + r.w + base * 0.07; maxW = W - x - base * 0.07; editorialTop = H * 0.38; }
-      else { x = r.x; maxW = r.w; editorialTop = r.y + r.h + base * 0.06; }
-    } else {
-      maxW = W * (1 - fmt.safeX * 2) - pad * 2;
-    }
-    ctx.font = `400 ${sSize}px ${FONT_SUB}`;
-    const subLines = cap.sub ? balance(ctx, cap.sub, maxW) : [];
-    const subW = Math.max(0, ...subLines.map((l) => ctx.measureText(l).width));
-    ctx.font = `600 ${tSize}px ${FONT_TITLE}`;
-    const titleLines = cap.title ? wrap(ctx, cap.title, maxW, 1) : [];
-    const titleW = Math.max(0, ...titleLines.map((l) => ctx.measureText(l).width));
-    ctx.font = `500 ${kSize}px ${FONT_SUB}`;
-    const kickerW = cap.kicker ? ctx.measureText(cap.kicker).width + cap.kicker.length * kSize * 0.25 : 0;
-    const textW = Math.min(maxW, Math.max(subW, titleW, kickerW, base * 0.05));
-    // 從區塊頂端往下排：小標、款名、一句話
-    const blockH = (cap.kicker ? kSize * 2.2 : 0) + titleLines.length * tSize * 1.3 + subLines.length * sSize * 1.5 + (subLines.length ? sSize * 0.3 : 0);
-
-    let top;
-    if (editorial) top = editorialTop;
-    else {
-      const boxH = blockH + pad * 2;
-      top = (plan.captionPos === 'top' ? H * fmt.safeTop : H * (1 - fmt.safeBottom) - boxH) + pad;
-      const boxW = textW + pad * 2;
-      const boxX = align === 'center' ? (W - boxW) / 2 : W * fmt.safeX;
-      x = align === 'center' ? W / 2 : boxX + pad;
-      if (style === 'bar') { // 半透明圓角底條
-        ctx.fillStyle = bar.fill;
-        roundRect(ctx, boxX, top - pad, boxW, boxH, base * 0.028);
-        ctx.fill();
-      } else { // 深色字：加一圈淡白光暈
-        ctx.shadowColor = 'rgba(255,255,255,0.95)'; ctx.shadowBlur = base * 0.022;
+    ctx.textAlign = pos.align;
+    ctx.font = box.f.font(box.f.size);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${box.f.size * box.f.spacing}px`;
+    const tx = pos.align === 'left' ? pos.x + box.padX : pos.align === 'right' ? pos.x + box.w - box.padX : pos.x + box.w / 2;
+    let y = pos.y + box.padY;
+    for (const l of box.lines) {
+      y += box.f.size * 1.08;
+      if (ink) { // 深色字：柔白描邊
+        ctx.save(); ctx.lineJoin = 'round'; ctx.lineWidth = box.f.size * 0.22; ctx.strokeStyle = 'rgba(255,255,255,0.82)';
+        ctx.shadowColor = 'rgba(255,255,255,0.9)'; ctx.shadowBlur = base * 0.014; ctx.strokeText(l, tx, y); ctx.restore();
       }
+      ctx.fillText(l, tx, y);
+      y += box.lineH - box.f.size * 1.08;
     }
-
-    const ink = !editorial && style === 'ink';
-    const text = (str, tx, ty) => {
-      if (ink) { // 先描一圈柔白邊＋光暈，再填深色字
-        const fs = parseFloat(ctx.font.split(' ')[1]) || base * 0.04;
-        ctx.save(); ctx.lineJoin = 'round'; ctx.lineWidth = fs * 0.22; ctx.strokeStyle = 'rgba(255,255,255,0.8)';
-        ctx.strokeText(str, tx, ty); ctx.restore();
-        ctx.save(); ctx.shadowColor = 'transparent'; ctx.fillText(str, tx, ty); ctx.restore();
-      } else ctx.fillText(str, tx, ty);
-    };
-    ctx.fillStyle = color; ctx.textAlign = align;
-    let y = top;
-    if (cap.kicker) {
-      y += kSize;
-      ctx.font = `500 ${kSize}px ${FONT_SUB}`;
-      if ('letterSpacing' in ctx) ctx.letterSpacing = `${kSize * 0.25}px`;
-      text(cap.kicker, x, y);
-      if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
-      const lw = base * 0.05, lx = align === 'center' ? x - lw / 2 : x;
-      ctx.globalAlpha = alpha * 0.7; ctx.fillRect(lx, y + kSize * 0.6, lw, Math.max(1.5, base * 0.002)); ctx.globalAlpha = alpha;
-      y += kSize * 1.2;
-    }
-    ctx.font = `600 ${tSize}px ${FONT_TITLE}`;
-    for (const l of titleLines) { y += tSize * 1.05; text(l, x, y); y += tSize * 0.25; }
-    ctx.font = `400 ${sSize}px ${FONT_SUB}`;
-    for (const l of subLines) { y += sSize * 1.45; text(l, x, y); }
     ctx.restore();
+  }
+
+  function drawCaption(ctx, fmt, plan, cap, t, imgs) {
+    const items = layoutFor(ctx, fmt, imgs, plan, cap);
+    const fade = 0.45;
+    for (const it of items) {
+      if (t <= it.t0 || t >= it.t1) continue;
+      const a = Math.min(ease((t - it.t0) / fade), ease((it.t1 - t) / fade));
+      drawSegment(ctx, fmt, plan, it, clamp(a, 0, 1));
+    }
   }
 
   // ---------- 一格畫面 ----------
@@ -438,22 +554,19 @@
     const fmt = FORMATS[formatKey];
     const { w: W, h: H, dur } = fmt;
     const shots = timeline(plan, dur);
-    drawScene(ctx, W, H, imgs, plan, shots, t);
+    const withCaption = opts.caption !== false && segmentsOf(caption).length > 0;
+    drawScene(ctx, W, H, imgs, plan, shots, t, withCaption);
     // 最後淡回第一格：影片可以無縫循環
     if (t > dur - LOOP_TAIL) {
       let first = tailCache.get(plan);
-      if (!first || first.width !== W || first.height !== H) {
-        first = document.createElement('canvas'); first.width = W; first.height = H;
-        drawScene(first.getContext('2d'), W, H, imgs, plan, shots, 0);
+      if (!first || first.width !== W || first.height !== H || first.withCaption !== withCaption) {
+        first = document.createElement('canvas'); first.width = W; first.height = H; first.withCaption = withCaption;
+        drawScene(first.getContext('2d'), W, H, imgs, plan, shots, 0, withCaption);
         tailCache.set(plan, first);
       }
       ctx.save(); ctx.globalAlpha = ease((t - (dur - LOOP_TAIL)) / LOOP_TAIL); ctx.drawImage(first, 0, 0); ctx.restore();
     }
-    if (opts.caption !== false) {
-      const inT = 0.8, outT = dur - LOOP_TAIL - 0.9;
-      const a = t < inT ? 0 : t < inT + 0.7 ? ease((t - inT) / 0.7) : t < outT ? 1 : t < outT + 0.7 ? 1 - ease((t - outT) / 0.7) : 0;
-      drawCaption(ctx, fmt, plan, caption, a);
-    }
+    if (withCaption) drawCaption(ctx, fmt, plan, caption, t, imgs);
   }
 
   async function ensureFonts(caption) {
