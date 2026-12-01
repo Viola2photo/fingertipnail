@@ -402,7 +402,9 @@
       const [caption, setCaption] = useState(() => NailVideo.suggestCaption(item));
       const [showCaption, setShowCaption] = useState(true);
       const history = (item.videoMeta && item.videoMeta.history) || [];
+      const [captionStyle, setCaptionStyle] = useState('bar'); // 'bar' 底條（預設）／'ink' 深色字
       const [plan, setPlan] = useState(() => NailVideo.makePlan({ avoid: history }));
+      const switchCaptionStyle = (key) => { setCaptionStyle(key); setPlan(p => ({ ...p, captionStyle: key })); };
       const [fmt, setFmt] = useState('square');
       const [imgs, setImgs] = useState(null);
       const [loadError, setLoadError] = useState('');
@@ -449,8 +451,8 @@
         const added = files.map(f => ({ id: 'local-' + Math.random().toString(36).substr(2, 7), file: f, url: URL.createObjectURL(f) }));
         setExtra(x => [...x, ...added]); setSelected(s => [...s, ...added.map(a => a.id)]);
       };
-      const newTemplate = () => setPlan(NailVideo.makePlan({ avoid: [plan.template, ...history] }));
-      const reshuffle = () => setPlan(NailVideo.makePlan({ template: plan.template }));
+      const newTemplate = () => setPlan(NailVideo.makePlan({ avoid: [plan.template, ...history], captionStyle }));
+      const reshuffle = () => setPlan(NailVideo.makePlan({ template: plan.template, captionStyle }));
 
       const render = async (formatKey) => {
         setBusy({ label: `產生${NailVideo.FORMATS[formatKey].label}影片`, progress: 0 });
@@ -503,7 +505,7 @@
                 </div>
                 <p className="text-[10px] text-gray-400 font-bold">預覽為循環播放；{F.label} 約 {F.dur} 秒。方形版存到網站，也可直接當蝦皮影片用。</p>
                 <div className="flex gap-2">
-                  <select value="" onChange={e => e.target.value && setPlan(NailVideo.makePlan({ template: e.target.value }))} className="flex-1 bg-gray-50 p-3 rounded-xl text-xs font-black outline-none">
+                  <select value="" onChange={e => e.target.value && setPlan(NailVideo.makePlan({ template: e.target.value, captionStyle }))} className="flex-1 bg-gray-50 p-3 rounded-xl text-xs font-black outline-none">
                     <option value="">指定模板…</option>
                     {NailVideo.TEMPLATES.map(t => <option key={t.key} value={t.key}>{t.label}{history[0] === t.key ? '（上次用過）' : ''}</option>)}
                   </select>
@@ -536,6 +538,15 @@
                 <div className="space-y-2">
                   <div className="flex justify-between items-center">
                     <label className="text-[10px] font-black text-gray-400 tracking-widest">字卡（可直接修改）</label>
+                    {plan.captionPos !== 'margin' && (
+                      <div className="flex bg-gray-100 rounded-lg p-0.5">
+                        {NailVideo.CAPTION_STYLES.map(st => (
+                          <button key={st.key} onClick={() => switchCaptionStyle(st.key)} className={`px-3 py-1 rounded-md text-[10px] font-black ${captionStyle === st.key ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-400'}`}>
+                            {st.key === 'bar' ? `${st.label}（${NailVideo.BARS[plan.bar].label}）` : st.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <label className="text-[10px] font-black text-gray-500 flex items-center gap-1"><input type="checkbox" checked={showCaption} onChange={e => setShowCaption(e.target.checked)} />顯示字卡</label>
                   </div>
                   <input value={caption.kicker} onChange={e => setCaption({ ...caption, kicker: e.target.value })} placeholder="小標（甲型・風格）" className="w-full bg-gray-50 p-3 rounded-xl text-xs font-bold outline-none" />

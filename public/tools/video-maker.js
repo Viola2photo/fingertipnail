@@ -109,7 +109,7 @@
   // trans：鏡頭之間的轉場秒數；caption：字卡可放的位置。
   const TEMPLATES = [
     {
-      key: 'push-pull', label: '細節推近→拉遠', caption: ['bottom', 'top'],
+      key: 'push-pull', bar: 'cream', label: '細節推近→拉遠', caption: ['bottom', 'top'],
       build: (r) => {
         const a = focal(r), b = focal(r);
         return { trans: 0.9, shots: [
@@ -119,7 +119,7 @@
       },
     },
     {
-      key: 'flat-to-hand', label: '平拍到上手', caption: ['bottom'],
+      key: 'flat-to-hand', bar: 'wine', label: '平拍到上手', caption: ['bottom'],
       build: (r) => {
         const y = 0.4 + r() * 0.2, dir = r() < 0.5 ? 1 : -1;
         return { trans: 1.0, wipe: true, shots: [
@@ -129,7 +129,7 @@
       },
     },
     {
-      key: 'hand-open', label: '上手開場', caption: ['top', 'bottom'],
+      key: 'hand-open', bar: 'cocoa', label: '上手開場', caption: ['top', 'bottom'],
       build: (r) => {
         const b = focal(r), a = focal(r);
         return { trans: 0.8, shots: [
@@ -140,7 +140,7 @@
       },
     },
     {
-      key: 'sheen', label: '光澤柔光掃過', caption: ['bottom', 'top'],
+      key: 'sheen', bar: 'cream', label: '光澤柔光掃過', caption: ['bottom', 'top'],
       build: (r) => {
         const a = focal(r), b = focal(r);
         return { trans: 1.0, shots: [
@@ -150,14 +150,14 @@
       },
     },
     {
-      key: 'split', label: '左右對照', caption: ['bottom'],
+      key: 'split', bar: 'wine', label: '左右對照', caption: ['bottom'],
       build: (r) => ({ trans: 0.9, shots: [
         { kind: 'split', img: 0, img2: 1, dur: 1.2, from: { z: 1.05, ...focal(r) }, to: { z: jitter(r, 1.2, 0.08), ...focal(r) } },
         { img: 1, dur: 1, from: { z: 1.15, ...focal(r) }, to: { z: 1.0, fx: 0.5, fy: 0.5 } },
       ] }),
     },
     {
-      key: 'rhythm', label: '節奏剪接', caption: ['bottom', 'top'],
+      key: 'rhythm', bar: 'cocoa', label: '節奏剪接', caption: ['bottom', 'top'],
       build: (r) => {
         const shots = [];
         for (let i = 0; i < 5; i++) {
@@ -169,14 +169,14 @@
       },
     },
     {
-      key: 'editorial', label: '雜誌內框', caption: ['margin'],
+      key: 'editorial', bar: 'cream', label: '雜誌內框', caption: ['margin'],
       build: (r) => ({ trans: 1.0, kind: 'editorial', shots: [
         { kind: 'editorial', img: 0, dur: 1, from: { z: 1.0, ...focal(r) }, to: { z: jitter(r, 1.25, 0.08), ...focal(r) } },
         { kind: 'editorial', img: 1, dur: 1, from: { z: 1.2, ...focal(r) }, to: { z: 1.02, ...focal(r) } },
       ] }),
     },
     {
-      key: 'drift', label: '平移漫遊', caption: ['top', 'bottom'],
+      key: 'drift', bar: 'cocoa', label: '平移漫遊', caption: ['top', 'bottom'],
       build: (r) => {
         const d1 = r() < 0.5 ? 1 : -1, d2 = r() < 0.5 ? 1 : -1;
         return { trans: 1.0, shots: [
@@ -189,7 +189,7 @@
   const TEMPLATE_BY_KEY = Object.fromEntries(TEMPLATES.map((t) => [t.key, t]));
 
   // 選模板：'auto' 時從沒用過的裡隨機挑，避開這款上次用的（avoid 可以是陣列）
-  function makePlan({ template = 'auto', avoid = [], seed } = {}) {
+  function makePlan({ template = 'auto', avoid = [], seed, captionStyle } = {}) {
     seed = seed || Math.floor(Math.random() * 2 ** 31);
     const r = rng(seed);
     const avoidList = [].concat(avoid).filter(Boolean);
@@ -203,6 +203,8 @@
       template: tpl.key, label: tpl.label, seed, ...built,
       speed: jitter(r, 1, 0.12), // 運鏡速度小幅隨機
       captionPos: pick(r, tpl.caption),
+      captionStyle: captionStyle || 'bar', // 'bar' 底條（預設）或 'ink' 深色字
+      bar: tpl.bar || 'cream',
       captionAlign: tpl.key === 'editorial' ? 'left' : (r() < 0.6 ? 'center' : 'left'),
     };
   }
@@ -318,58 +320,115 @@
     else if (line && lines.length === maxLines) lines[maxLines - 1] = lines[maxLines - 1].slice(0, -1) + '…';
     return lines;
   }
+  // 字卡底條：品牌的奶油色、酒紅、可可色（約 70% 透明），深底配淺字、淺底配深字
+  const BARS = {
+    cream: { label: '奶油', fill: 'rgba(246,239,233,0.72)', text: INK },
+    wine: { label: '酒紅', fill: 'rgba(122,34,58,0.72)', text: '#FFF6EE' },
+    cocoa: { label: '可可', fill: 'rgba(94,66,52,0.72)', text: '#FFF6EE' },
+  };
+  const CAPTION_STYLES = [{ key: 'bar', label: '底條' }, { key: 'ink', label: '深色字' }];
+
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+
+  // 兩行時盡量平均斷行（優先在逗號後），避免第二行只剩兩三個字
+  function balance(ctx, str, maxW) {
+    const lines = wrap(ctx, str, maxW, 2);
+    if (lines.length !== 2 || lines[1].endsWith('…')) return lines;
+    const chars = [...String(str)];
+    const half = ctx.measureText(str).width / 2;
+    let best = -1, bestScore = Infinity;
+    for (let i = 2; i < chars.length - 1; i++) {
+      const a = chars.slice(0, i).join(''), b = chars.slice(i).join('');
+      if (ctx.measureText(a).width > maxW || ctx.measureText(b).width > maxW) continue;
+      const score = Math.abs(ctx.measureText(a).width - half) - (/[，、,]/.test(chars[i - 1]) ? half * 0.35 : 0);
+      if (score < bestScore) { bestScore = score; best = i; }
+    }
+    return best > 0 ? [chars.slice(0, best).join('').replace(/[，,]$/, ''), chars.slice(best).join('')] : lines;
+  }
+
   function drawCaption(ctx, fmt, plan, cap, alpha) {
     if (!cap || alpha <= 0 || !(cap.title || cap.sub || cap.kicker)) return;
     const { w: W, h: H } = fmt;
     const base = Math.min(W, H);
     const editorial = plan.captionPos === 'margin';
-    let x, y, maxW, align = plan.captionAlign, color = '#fff';
-    const kSize = base * 0.022, tSize = base * 0.046, sSize = base * 0.03;
+    const style = plan.captionStyle || 'bar';
+    const bar = BARS[plan.bar] || BARS.cream;
+    // 字級：手機上也好讀
+    const kSize = base * 0.027, tSize = base * 0.058, sSize = base * 0.038;
+    const pad = editorial ? 0 : base * 0.035;
+    let x, maxW, align = plan.captionAlign;
+    let color = editorial ? INK : style === 'bar' ? bar.text : INK;
 
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.textBaseline = 'alphabetic';
-    // 先量好大小
-    ctx.font = `400 ${sSize}px ${FONT_SUB}`;
+    let editorialTop = 0;
     if (editorial) {
       const r = editorialRect(W, H);
-      color = INK; align = 'left';
-      if (W > H) { x = r.x + r.w + base * 0.07; maxW = W - x - base * 0.07; y = H * 0.42; }
-      else { x = r.x; maxW = r.w; y = r.y + r.h + base * 0.09; }
+      align = 'left';
+      if (W > H) { x = r.x + r.w + base * 0.07; maxW = W - x - base * 0.07; editorialTop = H * 0.38; }
+      else { x = r.x; maxW = r.w; editorialTop = r.y + r.h + base * 0.06; }
     } else {
-      maxW = W * (1 - fmt.safeX * 2);
-      x = align === 'center' ? W / 2 : W * fmt.safeX;
+      maxW = W * (1 - fmt.safeX * 2) - pad * 2;
     }
-    const subLines = cap.sub ? wrap(ctx, cap.sub, maxW, 2) : [];
+    ctx.font = `400 ${sSize}px ${FONT_SUB}`;
+    const subLines = cap.sub ? balance(ctx, cap.sub, maxW) : [];
+    const subW = Math.max(0, ...subLines.map((l) => ctx.measureText(l).width));
     ctx.font = `600 ${tSize}px ${FONT_TITLE}`;
     const titleLines = cap.title ? wrap(ctx, cap.title, maxW, 1) : [];
-    const blockH = (cap.kicker ? kSize * 2.2 : 0) + titleLines.length * tSize * 1.3 + subLines.length * sSize * 1.55;
+    const titleW = Math.max(0, ...titleLines.map((l) => ctx.measureText(l).width));
+    ctx.font = `500 ${kSize}px ${FONT_SUB}`;
+    const kickerW = cap.kicker ? ctx.measureText(cap.kicker).width + cap.kicker.length * kSize * 0.25 : 0;
+    const textW = Math.min(maxW, Math.max(subW, titleW, kickerW, base * 0.05));
+    // 從區塊頂端往下排：小標、款名、一句話
+    const blockH = (cap.kicker ? kSize * 2.2 : 0) + titleLines.length * tSize * 1.3 + subLines.length * sSize * 1.5 + (subLines.length ? sSize * 0.3 : 0);
 
-    if (!editorial) {
-      const top = plan.captionPos === 'top';
-      y = top ? H * fmt.safeTop + kSize : H * (1 - fmt.safeBottom) - blockH + kSize;
-      // 柔和的深色漸層，讓白字在任何照片上都看得清楚
-      const g0 = top ? 0 : y - kSize - base * 0.12, g1 = top ? y + blockH + base * 0.12 : H;
-      const g = ctx.createLinearGradient(0, top ? g1 : g0, 0, top ? g0 : g1);
-      g.addColorStop(0, 'rgba(30,18,24,0)'); g.addColorStop(1, 'rgba(30,18,24,0.42)');
-      ctx.fillStyle = g; ctx.fillRect(0, g0, W, g1 - g0);
-      ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = base * 0.012;
+    let top;
+    if (editorial) top = editorialTop;
+    else {
+      const boxH = blockH + pad * 2;
+      top = (plan.captionPos === 'top' ? H * fmt.safeTop : H * (1 - fmt.safeBottom) - boxH) + pad;
+      const boxW = textW + pad * 2;
+      const boxX = align === 'center' ? (W - boxW) / 2 : W * fmt.safeX;
+      x = align === 'center' ? W / 2 : boxX + pad;
+      if (style === 'bar') { // 半透明圓角底條
+        ctx.fillStyle = bar.fill;
+        roundRect(ctx, boxX, top - pad, boxW, boxH, base * 0.028);
+        ctx.fill();
+      } else { // 深色字：加一圈淡白光暈
+        ctx.shadowColor = 'rgba(255,255,255,0.95)'; ctx.shadowBlur = base * 0.022;
+      }
     }
+
+    const ink = !editorial && style === 'ink';
+    const text = (str, tx, ty) => {
+      if (ink) { // 先描一圈柔白邊＋光暈，再填深色字
+        const fs = parseFloat(ctx.font.split(' ')[1]) || base * 0.04;
+        ctx.save(); ctx.lineJoin = 'round'; ctx.lineWidth = fs * 0.22; ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+        ctx.strokeText(str, tx, ty); ctx.restore();
+        ctx.save(); ctx.shadowColor = 'transparent'; ctx.fillText(str, tx, ty); ctx.restore();
+      } else ctx.fillText(str, tx, ty);
+    };
     ctx.fillStyle = color; ctx.textAlign = align;
+    let y = top;
     if (cap.kicker) {
+      y += kSize;
       ctx.font = `500 ${kSize}px ${FONT_SUB}`;
       if ('letterSpacing' in ctx) ctx.letterSpacing = `${kSize * 0.25}px`;
-      ctx.fillText(cap.kicker, x, y);
+      text(cap.kicker, x, y);
       if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
-      // 細線
       const lw = base * 0.05, lx = align === 'center' ? x - lw / 2 : x;
-      ctx.globalAlpha = alpha * 0.7; ctx.fillRect(lx, y + kSize * 0.6, lw, Math.max(1, base * 0.0018)); ctx.globalAlpha = alpha;
-      y += kSize * 2.2;
+      ctx.globalAlpha = alpha * 0.7; ctx.fillRect(lx, y + kSize * 0.6, lw, Math.max(1.5, base * 0.002)); ctx.globalAlpha = alpha;
+      y += kSize * 1.2;
     }
     ctx.font = `600 ${tSize}px ${FONT_TITLE}`;
-    for (const l of titleLines) { y += tSize * 1.05; ctx.fillText(l, x, y); y += tSize * 0.25; }
+    for (const l of titleLines) { y += tSize * 1.05; text(l, x, y); y += tSize * 0.25; }
     ctx.font = `400 ${sSize}px ${FONT_SUB}`;
-    for (const l of subLines) { y += sSize * 1.45; ctx.fillText(l, x, y); }
+    for (const l of subLines) { y += sSize * 1.45; text(l, x, y); }
     ctx.restore();
   }
 
@@ -494,7 +553,7 @@
   }
 
   window.NailVideo = {
-    FORMATS, TEMPLATES: TEMPLATES.map(({ key, label }) => ({ key, label })), FPS,
+    FORMATS, TEMPLATES: TEMPLATES.map(({ key, label, bar }) => ({ key, label, bar })), FPS, BARS, CAPTION_STYLES,
     loadImages, makePlan, drawFrame, encode, poster, ensureFonts,
     suggestCaption, shortDescription, moodOf,
   };
