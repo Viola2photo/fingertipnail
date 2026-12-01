@@ -221,6 +221,7 @@ function Home({ products, loading, query, filter, setFilter }) {
   const activeLabels = [filter.shape && (activeGroup ? activeGroup.label : shapeLabel(filter.shape)), MOODS.find((m) => m.key === filter.mood)?.label, query && `「${query}」`].filter(Boolean);
 
   return html`
+    <${BrandIntro} />
     <${HeroAds} onPick=${(shapes) => pick({ shape: shapes.length > 1 ? shapes : shapes[0] })} />
 
     <section class="steps" aria-label="購買流程">
@@ -297,6 +298,18 @@ function Home({ products, loading, query, filter, setFilter }) {
     </section>`;
 }
 
+// 首頁最上方的品牌主張，文字在 config.js 的 SITE.brand
+function BrandIntro() {
+  const b = SITE.brand;
+  return html`
+    <section class="brand-intro container">
+      <div class="script">${SITE.tagline}</div>
+      <h1>${b.headline.split('，').map((t, i, a) => html`<span>${t}${i < a.length - 1 ? '，' : ''}</span>`)}</h1>
+      <p class="brand-intro-sub">${b.sub.split('・').map((t, i, a) => html`<span>${t}${i < a.length - 1 ? '・' : ''}</span>`)}</p>
+      <div class="trust brand-intro-points">${b.points.map((t) => html`<span>${t}</span>`)}</div>
+    </section>`;
+}
+
 // 首頁輪播廣告：中間那張輕輕漂浮，兩側的斜放在後面，每 5 秒自動換下一張
 function HeroAds({ onPick }) {
   const n = HERO_ADS.length;
@@ -321,7 +334,6 @@ function HeroAds({ onPick }) {
       onMouseEnter=${() => setPaused(true)} onMouseLeave=${() => setPaused(false)}
       onFocusIn=${() => setPaused(true)} onFocusOut=${() => setPaused(false)}
       onTouchStart=${(e) => { touch.current = e.touches[0].clientX; }} onTouchEnd=${onTouchEnd}>
-      <h1 class="sr-only">${SITE.name}｜手作穿戴甲</h1>
       <div class="ads-stage">
         ${HERO_ADS.map((ad, i) => {
           // 和目前這張的距離：0 是中間，-1／1 是左右兩側，其他藏在後面
