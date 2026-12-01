@@ -1,0 +1,7 @@
+[
+  {
+    "origin": ["https://tiptipart.com", "https://www.tiptipart.com", "https://nailproject-40022.web.app", "https://nailproject-40022.firebaseapp.com"],
+    "method": ["GET"],
+    "maxAgeSeconds": 3600
+  }
+]
