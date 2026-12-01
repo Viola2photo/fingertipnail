@@ -26,6 +26,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500&family=Noto+Serif+TC:wght@600&display=swap" rel="stylesheet">
   <script src="../vendor/mp4-muxer.js"></script>
   <script src="video-maker.js"></script>
+  <script src="social-copy.js"></script>
 </head>
 <body class="bg-[#F8F9FA] text-gray-800 font-sans selection:bg-blue-100">
   <div id="root"></div>
@@ -395,6 +396,37 @@
 
     const CORS_HELP = '網站上的照片還不能拿來做影片（需要先在雲端開一次照片讀取權限，見「影片功能設定」說明）。現在可以先用「從電腦加照片」。';
 
+    // ===== 社群文案：GPT 指令（貼到自己的 ChatGPT，不呼叫 AI、不加費用）＋不經 AI 的備用版 =====
+    const SocialCopyPanel = ({ item, showToast }) => {
+      const [tab, setTab] = useState('fb');
+      const [drafts, setDrafts] = useState(() => NailCopy.buildDrafts(item));
+      useEffect(() => { setDrafts(NailCopy.buildDrafts(item)); }, [item.id, item.name, item.description, item.shape, item.hashtags]);
+      const copy = async (text, label) => { (await NailCopy.copyText(text)) ? showToast(`已複製${label}`) : showToast('複製失敗，請手動選取文字複製', 'error'); };
+      const TABS = [['fb', 'FB 貼文'], ['ig', 'IG 貼文'], ['yt', 'YouTube']];
+      return (
+        <div className="px-6 pb-6">
+          <div className="bg-gray-50 rounded-[1.5rem] p-5 space-y-3">
+            <div className="flex flex-wrap justify-between items-center gap-2">
+              <div>
+                <h3 className="font-black text-gray-900 text-sm">📣 社群文案</h3>
+                <p className="text-[10px] font-bold text-gray-400">連結：{NailCopy.productUrl(item)}</p>
+              </div>
+              <button onClick={() => copy(NailCopy.buildPrompt(item), ' GPT 指令，貼到 ChatGPT 就能一次產出 FB／IG／YT 三篇')} className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-xs font-black">🤖 複製 GPT 指令</button>
+            </div>
+            <p className="text-[10px] font-bold text-gray-500">下面是不經 AI、直接用模板組出的備用版，可以先改再複製。</p>
+            <div className="flex gap-2">
+              {TABS.map(([k, label]) => (
+                <button key={k} onClick={() => setTab(k)} className={`px-4 py-1.5 rounded-lg text-[11px] font-black ${tab === k ? 'bg-gray-900 text-white' : 'bg-white text-gray-500'}`}>{label}</button>
+              ))}
+              <button onClick={() => setDrafts(NailCopy.buildDrafts(item))} className="ml-auto text-[10px] font-black text-gray-400 hover:text-gray-700">↺ 還原</button>
+            </div>
+            <textarea value={drafts[tab]} onChange={e => setDrafts({ ...drafts, [tab]: e.target.value })} className="w-full h-56 bg-white p-4 rounded-xl text-xs font-bold leading-relaxed outline-none resize-y" />
+            <button onClick={() => copy(drafts[tab], TABS.find(t => t[0] === tab)[1])} className="w-full bg-white border border-gray-200 hover:bg-gray-100 py-3 rounded-xl text-xs font-black text-gray-700">📋 複製這篇{TABS.find(t => t[0] === tab)[1]}</button>
+          </div>
+        </div>
+      );
+    };
+
     const VideoMaker = ({ item, localFiles = {}, onClose, onSaved, showToast }) => {
       const photos = imageMediaOf(item);
       const [selected, setSelected] = useState(() => photos.slice(0, 3).map(m => m.id));
@@ -575,6 +607,7 @@
                 )}
               </div>
             </div>
+            <SocialCopyPanel item={item} showToast={showToast} />
           </div>
         </div>
       );
