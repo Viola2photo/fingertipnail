@@ -73,6 +73,19 @@ button { cursor: pointer; }
 .chips { display: flex; flex-wrap: wrap; gap: 10px; }
 
 /* 首頁主視覺 */
+/* 首頁品牌主張 */
+.brand-intro { text-align: center; padding-top: 36px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.brand-intro h1 { margin: 0; font-family: var(--serif); font-size: clamp(26px, 4.6vw, 46px); line-height: 1.3; letter-spacing: .06em; }
+.brand-intro-sub { margin: 0; font-size: clamp(15px, 2vw, 19px); color: var(--ink-2); letter-spacing: .12em; }
+.brand-intro h1 span, .brand-intro-sub span { display: inline-block; }
+.trust.brand-intro-points { justify-content: center; gap: 4px 16px; font-size: 13px; }
+@media (max-width: 720px) {
+  .brand-intro { padding-top: 24px; gap: 8px; }
+  .brand-intro-sub { letter-spacing: .06em; }
+  .trust.brand-intro-points { gap: 2px 12px; font-size: 12px; }
+}
+.brand-intro + .hero-ads { padding-top: 20px; }
+
 /* 首頁輪播廣告 */
 .hero-ads { position: relative; padding: 36px 0 8px; overflow: hidden; }
 .ads-stage { position: relative; width: 100%; max-width: 1240px; margin: 0 auto; aspect-ratio: 1240 / 530; perspective: 1400px; }

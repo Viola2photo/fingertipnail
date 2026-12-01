@@ -4,6 +4,12 @@
 export const SITE = {
   name: '指尖造藝',
   tagline: 'Fingertip Atelier',
+  // 首頁最上方的品牌主張（主標／副標／小字重點），想換文案改這裡就好
+  brand: {
+    headline: '沙龍級質感，每一次都一樣好看',
+    sub: '質感穩定・快速上手・可重複使用・風格任你換',
+    points: ['手工穿戴甲，款式多元現貨供應', '3 分鐘換一雙美甲', 'XS–L 四種尺寸', '7-11／全家取貨付款'],
+  },
   contactEmail: 'hello@tiptipart.com',
   announcement: '🎉 新開幕全館免運 ・ 單件 9 折 ・ 任 2 件 $650 ・ 任 3 件 $600 ・ 4 件以上每件 $200',
   // 開幕活動（全館免運＋件數優惠）：實際價格在 functions/src/lib/pricing.js 的 OPENING_SALE，兩邊要一起改。
