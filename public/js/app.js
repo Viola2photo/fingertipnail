@@ -505,7 +505,9 @@ function GuidePage() {
 // ---------- 商品頁 ----------
 function ProductPage({ id, products, loading, addToCart, glue, cart }) {
   const p = products.find((x) => x.docId === id);
-  const media = (p?.media || []).filter((m) => m.url);
+  // 展示影片排在第一個，進商品頁就先播（後台照片順序不變，第一張照片仍是列表封面）
+  const allMedia = (p?.media || []).filter((m) => m.url);
+  const media = [...allMedia.filter((m) => m.type === 'video'), ...allMedia.filter((m) => m.type !== 'video')];
   const firstOpen = SIZES.find((s) => Number(p?.stock?.[s]) > 0) || '';
   const [size, setSize] = useState(firstOpen);
   const [qty, setQty] = useState(1);
@@ -531,7 +533,7 @@ function ProductPage({ id, products, loading, addToCart, glue, cart }) {
           <div class="framed">
             <div class="photo">
               ${current ? (current.type === 'video'
-                ? html`<video src=${current.url} autoplay muted loop playsinline></video>`
+                ? html`<video key=${current.url} src=${current.url} poster=${firstImage(p)} autoplay muted loop playsinline aria-label=${`${p.name} 展示影片`}></video>`
                 : html`<img src=${current.url} alt=${p.name} />`) : html`<div class="placeholder"><${NailIcon} size=${64} /></div>`}
             </div>
             <img class="frame" src="img/frame.webp" alt="" />
@@ -540,7 +542,7 @@ function ProductPage({ id, products, loading, addToCart, glue, cart }) {
             <div class="thumbs">
               ${media.slice(0, 10).map((m, i) => html`
                 <button class="thumb" aria-pressed=${photo === i} aria-label=${`第 ${i + 1} 張`} onClick=${() => setPhoto(i)}>
-                  ${m.type === 'video' ? html`<div class="placeholder">▶</div>` : html`<img src=${m.url} alt="" />`}
+                  ${m.type === 'video' ? html`<span class="thumb-video"><video src=${m.url} muted playsinline preload="metadata"></video><span aria-hidden="true">▶</span></span>` : html`<img src=${m.url} alt="" />`}
                 </button>`)}
             </div>`}
         </div>
