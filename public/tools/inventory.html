@@ -519,6 +519,10 @@
               <div>
                 <h2 className="text-xl font-black text-gray-900">🎬 生成展示影片</h2>
                 <p className="text-gray-400 font-bold text-[11px]">{item.id}・{item.name || '未命名'}　模板：{plan.label}</p>
+                <div className="flex flex-wrap items-center gap-2 mt-2">
+                  <button onClick={async () => (await NailCopy.copyText(NailCopy.productUrl(item))) ? showToast('已複製官網連結') : showToast('複製失敗，請手動選取連結', 'error')} className="bg-pink-500 hover:bg-pink-600 text-white px-3 py-1.5 rounded-lg text-[11px] font-black">🔗 複製官網連結</button>
+                  <span className="text-[10px] font-bold text-gray-400 select-all break-all">{NailCopy.productUrl(item)}</span>
+                </div>
               </div>
               <button disabled={!!busy} onClick={onClose} className="text-3xl text-gray-300 hover:text-gray-900">✕</button>
             </div>
