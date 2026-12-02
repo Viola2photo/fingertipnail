@@ -388,7 +388,7 @@
       const url = await uploadVideoBlob(blob, item.id, ext);
       return { entry: { id: Math.random().toString(36).substr(2, 9), type: 'video', url, generated: true, template: plan.template, ratio: '1:1', createdAt: new Date().toISOString() }, template: plan.template };
     };
-    const sourcesFor = (item, localFiles) => imageMediaOf(item).slice(0, 3).map(m => localFiles[m.id] || m.url);
+    const sourcesFor = (item, localFiles) => imageMediaOf(item).slice(0, NailVideo.MAX_PHOTOS).map(m => localFiles[m.id] || m.url);
 
     const MediaThumb = ({ m }) => m.type === 'video'
       ? <div className="w-full h-full relative bg-black"><video src={m.url} muted playsInline preload="metadata" className="w-full h-full object-cover" /><span className="absolute bottom-1 right-1 text-[9px] font-black bg-black/60 text-white px-1.5 py-0.5 rounded">🎬 影片</span></div>
@@ -429,12 +429,13 @@
 
     const VideoMaker = ({ item, localFiles = {}, onClose, onSaved, showToast }) => {
       const photos = imageMediaOf(item);
-      const [selected, setSelected] = useState(() => photos.slice(0, 3).map(m => m.id));
+      const [selected, setSelected] = useState(() => photos.slice(0, NailVideo.MAX_PHOTOS).map(m => m.id));
       const [extra, setExtra] = useState([]); // 從電腦加的照片 { id, file, url }
       const [caption, setCaption] = useState(() => NailVideo.suggestCaption(item));
       const [showCaption, setShowCaption] = useState(true);
       const history = (item.videoMeta && item.videoMeta.history) || [];
       const [captionStyle, setCaptionStyle] = useState('bar'); // 'bar' 底條（預設）／'ink' 深色字
+      const [duration, setDuration] = useState('std'); // 'std' 標準長度或 30 秒
       const [plan, setPlan] = useState(() => NailVideo.makePlan({ avoid: history }));
       const switchCaptionStyle = (key) => { setCaptionStyle(key); setPlan(p => ({ ...p, captionStyle: key })); };
       const [fmt, setFmt] = useState('square');
@@ -463,7 +464,7 @@
       // 即時預覽（循環播放）
       useEffect(() => {
         const c = canvasRef.current; if (!c || !imgs) return;
-        const F = NailVideo.FORMATS[fmt];
+        const F = NailVideo.formatFor(fmt, plan);
         c.width = F.w; c.height = F.h;
         const ctx = c.getContext('2d'); ctx.imageSmoothingQuality = 'high';
         let raf, last = 0; const t0 = performance.now();
@@ -477,31 +478,40 @@
         return () => cancelAnimationFrame(raf);
       }, [imgs, plan, fmt, caption, showCaption]);
 
-      const toggle = (id) => setSelected(sel => sel.includes(id) ? sel.filter(x => x !== id) : [...sel, id]);
+      const toggle = (id) => setSelected(sel => {
+        if (sel.includes(id)) return sel.filter(x => x !== id);
+        if (sel.length >= NailVideo.MAX_PHOTOS) { showToast(`一支影片最多 ${NailVideo.MAX_PHOTOS} 張照片`, 'info'); return sel; }
+        return [...sel, id];
+      });
       const addFiles = (e) => {
         const files = Array.from(e.target.files || []).filter(f => /^image\//.test(f.type)); e.target.value = '';
         const added = files.map(f => ({ id: 'local-' + Math.random().toString(36).substr(2, 7), file: f, url: URL.createObjectURL(f) }));
-        setExtra(x => [...x, ...added]); setSelected(s => [...s, ...added.map(a => a.id)]);
+        setExtra(x => [...x, ...added]); setSelected(s => [...s, ...added.map(a => a.id)].slice(0, NailVideo.MAX_PHOTOS));
       };
-      const newTemplate = () => setPlan(NailVideo.makePlan({ avoid: [plan.template, ...history], captionStyle }));
-      const reshuffle = () => setPlan(NailVideo.makePlan({ template: plan.template, captionStyle }));
+      const newTemplate = () => setPlan(NailVideo.makePlan({ avoid: [plan.template, ...history], captionStyle, duration }));
+      const reshuffle = () => setPlan(NailVideo.makePlan({ template: plan.template, captionStyle, duration }));
+      const switchDuration = (d) => { setDuration(d); setPlan(p => ({ ...p, duration: d })); };
+      const setTransition = (key) => setPlan(NailVideo.makePlan({ template: plan.template, seed: plan.seed, captionStyle, duration, transition: key }));
+      const txSummary = [...new Set(plan.transitions || [])].map(NailVideo.transitionLabel).join('、');
 
-      const render = async (formatKey) => {
-        setBusy({ label: `產生${NailVideo.FORMATS[formatKey].label}影片`, progress: 0 });
+      const render = async (formatKey, usePlan = plan) => {
+        const FF = NailVideo.formatFor(formatKey, usePlan);
+        setBusy({ label: `產生${FF.label}（${FF.dur} 秒）影片`, progress: 0 });
         try {
-          return await NailVideo.encode(formatKey, imgs, plan, showCaption ? caption : null, p => setBusy(b => b && { ...b, progress: p }));
+          return await NailVideo.encode(formatKey, imgs, usePlan, showCaption ? caption : null, p => setBusy(b => b && { ...b, progress: p }));
         } finally { setBusy(null); }
       };
       const download = async (formatKey) => {
         try {
           const { blob, ext } = await render(formatKey);
-          downloadBlob(blob, `${item.id}_${safeName(item.name)}_${formatKey}.${ext}`);
+          downloadBlob(blob, `${item.id}_${safeName(item.name)}_${formatKey}_${NailVideo.formatFor(formatKey, plan).dur}s.${ext}`);
           if (ext !== 'mp4') showToast('這個瀏覽器只能輸出 webm，IG/蝦皮建議改用 Chrome 或 Edge 產生 mp4', 'info');
         } catch (e) { console.error(e); showToast('影片產生失敗：' + (e.message || e), 'error'); }
       };
       const save = async () => {
         try {
-          const { blob, ext } = await render('square');
+          // 網站一律存標準長度（10 秒，檔案小、可循環），30 秒版請用下載
+          const { blob, ext } = await render('square', { ...plan, duration: 'std' });
           setBusy({ label: '上傳到雲端', progress: 1 });
           const url = await uploadVideoBlob(blob, item.id, ext);
           await onSaved({ id: Math.random().toString(36).substr(2, 9), type: 'video', url, generated: true, template: plan.template, ratio: '1:1', createdAt: new Date().toISOString() }, plan.template);
@@ -511,7 +521,7 @@
         finally { setBusy(null); }
       };
 
-      const F = NailVideo.FORMATS[fmt];
+      const F = NailVideo.formatFor(fmt, plan);
       return (
         <div className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-md flex items-start md:items-center justify-center p-3 overflow-y-auto">
           <div className="bg-white w-full max-w-4xl rounded-[2rem] shadow-2xl my-auto">
@@ -539,7 +549,17 @@
                     : !imgs ? <p className="p-6 text-xs font-bold text-gray-400">照片載入中…</p>
                     : <canvas ref={canvasRef} className="block max-w-full" style={{ maxHeight: '55vh', aspectRatio: `${F.w} / ${F.h}` }} />}
                 </div>
-                <p className="text-[10px] text-gray-400 font-bold">預覽為循環播放；{F.label} 約 {F.dur} 秒。方形版存到網站，也可直接當蝦皮影片用。</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-black text-gray-400">長度</span>
+                  {[['std', '標準（10～12 秒）'], ['30', '30 秒']].map(([k, label]) => (
+                    <button key={k} onClick={() => switchDuration(k)} className={`px-3 py-1.5 rounded-lg text-[11px] font-black ${duration === k ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-500'}`}>{label}</button>
+                  ))}
+                  <select value={(plan.transitions || []).length === 1 ? plan.transitions[0] : ''} onChange={e => setTransition(e.target.value || 'auto')} className="ml-auto bg-gray-50 px-3 py-1.5 rounded-lg text-[11px] font-black outline-none">
+                    <option value="">轉場：自動搭配</option>
+                    {NailVideo.TRANSITIONS.map(x => <option key={x.key} value={x.key}>轉場：{x.label}</option>)}
+                  </select>
+                </div>
+                <p className="text-[10px] text-gray-400 font-bold">預覽為循環播放；{F.label} {F.dur} 秒，轉場：{txSummary}。「存到網站」固定用 10 秒方形版（也可直接當蝦皮影片），30 秒版請用下方下載。</p>
                 <div className="flex gap-2">
                   <select value="" onChange={e => e.target.value && setPlan(NailVideo.makePlan({ template: e.target.value, captionStyle }))} className="flex-1 bg-gray-50 p-3 rounded-xl text-xs font-black outline-none">
                     <option value="">指定模板…</option>
@@ -553,7 +573,7 @@
               <div className="space-y-5">
                 <div>
                   <div className="flex justify-between items-center mb-2">
-                    <label className="text-[10px] font-black text-gray-400 tracking-widest">選照片（依勾選順序；建議第 1 張平拍、第 2 張手戴）</label>
+                    <label className="text-[10px] font-black text-gray-400 tracking-widest">選照片（最多 4 張，依勾選順序；建議第 1 張平拍、第 2 張手戴）</label>
                     <button onClick={() => fileRef.current.click()} className="text-[10px] font-black text-blue-600">＋從電腦加照片</button>
                     <input type="file" multiple accept="image/*" ref={fileRef} onChange={addFiles} className="hidden" />
                   </div>
