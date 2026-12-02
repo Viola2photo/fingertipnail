@@ -698,45 +698,218 @@
   }
 
   // ---------- 輸出影片 ----------
-  const AVC_CODECS = ['avc1.640028', 'avc1.4d0028', 'avc1.42002a', 'avc1.640033'];
-  async function pickCodec(fmt) {
-    if (typeof VideoEncoder === 'undefined' || typeof Mp4Muxer === 'undefined') return null;
-    for (const codec of AVC_CODECS) {
-      try {
-        const cfg = { codec, width: fmt.w, height: fmt.h, bitrate: fmt.bitrate, framerate: FPS, avc: { format: 'avc' } };
-        const s = await VideoEncoder.isConfigSupported(cfg);
-        if (s.supported) return cfg;
-      } catch (e) { /* 試下一個 */ }
+  // 目標：標準（非 fragmented）MP4、moov 在檔頭（faststart）、H.264、時長寫在檔頭，
+  // FB／IG／YT 與 Windows 檔案總管都讀得到。全部在瀏覽器內完成，不用雲端。
+  const AVC_CODECS = ['avc1.640028', 'avc1.64002a', 'avc1.4d0028', 'avc1.4d002a', 'avc1.42002a', 'avc1.640033'];
+  const AAC = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 96000 };
+
+  async function codecCandidates(fmt) {
+    if (typeof VideoEncoder === 'undefined' || typeof Mp4Muxer === 'undefined') return [];
+    const out = [];
+    // 先用瀏覽器預設（可能用顯卡），再試純軟體編碼，有問題時自動換下一個
+    for (const hw of ['no-preference', 'prefer-software']) {
+      for (const codec of AVC_CODECS) {
+        const cfg = { codec, width: fmt.w, height: fmt.h, bitrate: fmt.bitrate, framerate: FPS, hardwareAcceleration: hw, avc: { format: 'avc' } };
+        try {
+          const s = await VideoEncoder.isConfigSupported(cfg);
+          if (s.supported) { out.push(cfg); break; }
+        } catch (e) { /* 試下一個 */ }
+      }
     }
-    return null;
+    return out;
   }
 
-  async function encodeWebCodecs(cfg, fmt, imgs, plan, caption, onProgress, opts) {
+  // 靜音 AAC 音軌：有些平台、播放器對「沒有聲音軌」的影片比較挑，加一條靜音軌最保險。
+  // 瀏覽器不支援 AAC 編碼就略過（影片照樣可用）。
+  async function silentAac(durSec) {
+    try {
+      if (typeof AudioEncoder === 'undefined' || typeof AudioData === 'undefined') return null;
+      const s = await AudioEncoder.isConfigSupported(AAC);
+      if (!s.supported) return null;
+      const chunks = []; let meta0 = null; let failure = null;
+      const enc = new AudioEncoder({ output: (c, m) => { if (!meta0 && m && m.decoderConfig) meta0 = m; chunks.push(c); }, error: (e) => { failure = e; } });
+      enc.configure(AAC);
+      const per = 1024, total = Math.ceil((durSec * AAC.sampleRate) / per);
+      const zeros = new Float32Array(per * AAC.numberOfChannels);
+      for (let i = 0; i < total; i++) {
+        const ad = new AudioData({ format: 'f32-planar', sampleRate: AAC.sampleRate, numberOfFrames: per, numberOfChannels: AAC.numberOfChannels, timestamp: Math.round((i * per * 1e6) / AAC.sampleRate), data: zeros });
+        enc.encode(ad); ad.close();
+      }
+      await enc.flush(); enc.close();
+      if (failure || !chunks.length || !meta0) return null;
+      return { chunks, meta: meta0 };
+    } catch (e) { return null; }
+  }
+
+  function newMuxer(fmt, audio) {
+    return new Mp4Muxer.Muxer({
+      target: new Mp4Muxer.ArrayBufferTarget(),
+      video: { codec: 'avc', width: fmt.w, height: fmt.h, frameRate: FPS },
+      audio: audio ? { codec: 'aac', sampleRate: AAC.sampleRate, numberOfChannels: AAC.numberOfChannels } : undefined,
+      fastStart: 'in-memory',
+      firstTimestampBehavior: 'offset',
+    });
+  }
+
+  async function encodeWebCodecs(cfg, fmt, imgs, plan, caption, onProgress, opts, audio) {
     const canvas = document.createElement('canvas'); canvas.width = fmt.w; canvas.height = fmt.h;
     const ctx = canvas.getContext('2d'); ctx.imageSmoothingQuality = 'high';
-    const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: 'avc', width: fmt.w, height: fmt.h, frameRate: FPS }, fastStart: 'in-memory' });
-    let failure = null;
-    const enc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (e) => { failure = e; } });
+    const muxer = newMuxer(fmt, audio);
+    let failure = null, outFrames = 0;
+    const enc = new VideoEncoder({ output: (chunk, meta) => { muxer.addVideoChunk(chunk, meta); outFrames++; }, error: (e) => { failure = e; } });
     enc.configure(cfg);
     const frames = Math.round(fmt.dur * FPS);
-    for (let i = 0; i < frames; i++) {
-      if (failure) throw failure;
-      drawFrame(ctx, fmt.key, imgs, plan, caption, i / FPS, opts);
-      const vf = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
-      enc.encode(vf, { keyFrame: i % (FPS * 2) === 0 });
-      vf.close();
-      while (enc.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 5));
-      if (i % 10 === 0) { onProgress && onProgress(i / frames); await new Promise((r) => setTimeout(r, 0)); }
+    try {
+      for (let i = 0; i < frames; i++) {
+        if (failure) throw failure;
+        drawFrame(ctx, fmt.key, imgs, plan, caption, i / FPS, opts);
+        const vf = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
+        enc.encode(vf, { keyFrame: i % (FPS * 2) === 0 });
+        vf.close();
+        while (enc.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 5));
+        if (i % 10 === 0) { onProgress && onProgress(i / frames); await new Promise((r) => setTimeout(r, 0)); }
+      }
+      await enc.flush();
+    } finally {
+      if (enc.state !== 'closed') try { enc.close(); } catch (e) { /* 已關閉 */ }
     }
-    await enc.flush();
     if (failure) throw failure;
-    enc.close();
+    if (outFrames < frames * 0.95) throw new Error(`編碼器只輸出 ${outFrames}/${frames} 格`);
+    if (audio) audio.chunks.forEach((c, i) => muxer.addAudioChunk(c, i === 0 ? audio.meta : undefined));
     muxer.finalize();
     onProgress && onProgress(1);
     return { blob: new Blob([muxer.target.buffer], { type: 'video/mp4' }), ext: 'mp4', type: 'video/mp4' };
   }
 
-  // 舊瀏覽器備案：用 MediaRecorder 即時錄（要花跟影片一樣長的時間）
+  // ---------- fragmented MP4 → 標準 MP4 ----------
+  // 瀏覽器錄影（MediaRecorder）產生的 MP4 是分段式，檔頭沒有總長度：
+  // Windows 顯示長度 00:00:00，FB 等平台也常上傳失敗。這裡把它重新封裝成標準 MP4（不重新編碼，畫質不變）。
+  function boxes(dv, start, end) {
+    const out = [];
+    let o = start;
+    while (o + 8 <= end) {
+      let size = dv.getUint32(o), hdr = 8;
+      const type = String.fromCharCode(dv.getUint8(o + 4), dv.getUint8(o + 5), dv.getUint8(o + 6), dv.getUint8(o + 7));
+      if (size === 1) { size = Number(dv.getBigUint64(o + 8)); hdr = 16; } else if (size === 0) size = end - o;
+      if (size < hdr || o + size > end) break;
+      out.push({ type, start: o, body: o + hdr, end: o + size });
+      o += size;
+    }
+    return out;
+  }
+  const child = (dv, box, type) => boxes(dv, box.body, box.end).find((b) => b.type === type);
+  const children = (dv, box, type) => boxes(dv, box.body, box.end).filter((b) => b.type === type);
+
+  function isFragmented(buf) {
+    const dv = new DataView(buf);
+    return boxes(dv, 0, buf.byteLength).some((b) => b.type === 'moof');
+  }
+
+  function remuxFragmented(buf) {
+    const dv = new DataView(buf), u8 = new Uint8Array(buf);
+    const top = boxes(dv, 0, buf.byteLength);
+    const moov = top.find((b) => b.type === 'moov');
+    if (!moov) throw new Error('不是可辨識的 MP4 檔');
+    // 找影像軌
+    let vt = null;
+    for (const trak of children(dv, moov, 'trak')) {
+      const tkhd = child(dv, trak, 'tkhd'), mdia = child(dv, trak, 'mdia');
+      const hdlr = mdia && child(dv, mdia, 'hdlr'), mdhd = mdia && child(dv, mdia, 'mdhd');
+      if (!tkhd || !hdlr || !mdhd) continue;
+      const handler = String.fromCharCode(...u8.subarray(hdlr.body + 8, hdlr.body + 12));
+      if (handler !== 'vide') continue;
+      const trackId = dv.getUint32(tkhd.body + (u8[tkhd.body] === 1 ? 20 : 12));
+      const timescale = dv.getUint32(mdhd.body + (u8[mdhd.body] === 1 ? 20 : 12));
+      const stbl = child(dv, child(dv, mdia, 'minf'), 'stbl');
+      const stsd = child(dv, stbl, 'stsd');
+      const entry = boxes(dv, stsd.body + 8, stsd.end)[0];
+      if (!entry || !/^avc[13]$/.test(entry.type)) throw new Error('影片編碼不是 H.264，無法修復');
+      const width = dv.getUint16(entry.body + 24), height = dv.getUint16(entry.body + 26);
+      const avcC = boxes(dv, entry.body + 78, entry.end).find((b) => b.type === 'avcC');
+      if (!avcC) throw new Error('找不到 H.264 設定（avcC）');
+      const description = u8.slice(avcC.body, avcC.end);
+      const hex = (n) => n.toString(16).padStart(2, '0');
+      const codec = `avc1.${hex(description[1])}${hex(description[2])}${hex(description[3])}`;
+      vt = { trackId, timescale, width, height, description, codec };
+      break;
+    }
+    if (!vt) throw new Error('檔案裡沒有影像軌');
+    const trexDefaults = { dur: 0, size: 0, flags: 0 };
+    const mvex = child(dv, moov, 'mvex');
+    if (mvex) for (const trex of children(dv, mvex, 'trex')) {
+      if (dv.getUint32(trex.body + 4) !== vt.trackId) continue;
+      trexDefaults.dur = dv.getUint32(trex.body + 12); trexDefaults.size = dv.getUint32(trex.body + 16); trexDefaults.flags = dv.getUint32(trex.body + 20);
+    }
+
+    const samples = [];
+    let decodeTime = 0;
+    for (const moof of top.filter((b) => b.type === 'moof')) {
+      for (const traf of children(dv, moof, 'traf')) {
+        const tfhd = child(dv, traf, 'tfhd');
+        if (!tfhd) continue;
+        const tf = dv.getUint32(tfhd.body) & 0xffffff;
+        let p = tfhd.body + 4;
+        if (dv.getUint32(p) !== vt.trackId) continue;
+        p += 4;
+        let base = moof.start;
+        if (tf & 0x1) { base = Number(dv.getBigUint64(p)); p += 8; }
+        if (tf & 0x2) p += 4;
+        let defDur = trexDefaults.dur, defSize = trexDefaults.size, defFlags = trexDefaults.flags;
+        if (tf & 0x8) { defDur = dv.getUint32(p); p += 4; }
+        if (tf & 0x10) { defSize = dv.getUint32(p); p += 4; }
+        if (tf & 0x20) { defFlags = dv.getUint32(p); p += 4; }
+        const tfdt = child(dv, traf, 'tfdt');
+        if (tfdt) decodeTime = u8[tfdt.body] === 1 ? Number(dv.getBigUint64(tfdt.body + 4)) : dv.getUint32(tfdt.body + 4);
+        let dataPos = base;
+        for (const trun of children(dv, traf, 'trun')) {
+          const ver = u8[trun.body], rf = dv.getUint32(trun.body) & 0xffffff;
+          const count = dv.getUint32(trun.body + 4);
+          let q = trun.body + 8;
+          if (rf & 0x1) { dataPos = base + dv.getInt32(q); q += 4; }
+          let firstFlags = null;
+          if (rf & 0x4) { firstFlags = dv.getUint32(q); q += 4; }
+          for (let i = 0; i < count; i++) {
+            const dur = rf & 0x100 ? dv.getUint32((q += 4) - 4) : defDur;
+            const size = rf & 0x200 ? dv.getUint32((q += 4) - 4) : defSize;
+            let flags = rf & 0x400 ? dv.getUint32((q += 4) - 4) : defFlags;
+            if (i === 0 && firstFlags !== null) flags = firstFlags;
+            const cto = rf & 0x800 ? (ver === 1 ? dv.getInt32((q += 4) - 4) : dv.getUint32((q += 4) - 4)) : 0;
+            if (dataPos + size > buf.byteLength) throw new Error('影片檔不完整');
+            samples.push({ data: u8.slice(dataPos, dataPos + size), key: !(flags & 0x10000), dts: decodeTime, cto, dur });
+            dataPos += size; decodeTime += dur;
+          }
+        }
+      }
+    }
+    if (!samples.length) throw new Error('影片裡沒有畫面資料');
+    // 最後一格長度若是 0，用前一格的長度
+    const lastDur = samples.length > 1 ? samples[samples.length - 2].dur : Math.round(vt.timescale / FPS);
+    if (!samples[samples.length - 1].dur) samples[samples.length - 1].dur = lastDur;
+    samples[0].key = true;
+
+    const muxer = new Mp4Muxer.Muxer({
+      target: new Mp4Muxer.ArrayBufferTarget(),
+      video: { codec: 'avc', width: vt.width, height: vt.height },
+      fastStart: 'in-memory',
+      firstTimestampBehavior: 'offset',
+    });
+    const us = (t) => (t * 1e6) / vt.timescale;
+    const meta = { decoderConfig: { codec: vt.codec, codedWidth: vt.width, codedHeight: vt.height, description: vt.description } };
+    samples.forEach((s, i) => {
+      muxer.addVideoChunkRaw(s.data, s.key ? 'key' : 'delta', us(s.dts + s.cto), us(s.dur), i === 0 ? meta : undefined, us(s.cto) || undefined);
+    });
+    muxer.finalize();
+    return muxer.target.buffer;
+  }
+
+  // 給後台「修復已下載的影片」用：fragmented MP4 轉成標準 MP4；本來就正常的檔案原樣回傳
+  async function fixMp4(blob) {
+    const buf = await blob.arrayBuffer();
+    if (!isFragmented(buf)) return { blob, changed: false };
+    return { blob: new Blob([remuxFragmented(buf)], { type: 'video/mp4' }), changed: true };
+  }
+
+  // 舊瀏覽器備案：用 MediaRecorder 即時錄（要花跟影片一樣長的時間），錄完再轉成標準 MP4
   async function encodeRecorder(fmt, imgs, plan, caption, onProgress, opts) {
     const type = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
     if (!type) throw new Error('這個瀏覽器不支援產生影片，請用最新版 Chrome 或 Edge');
@@ -763,14 +936,33 @@
     rec.stop(); await done;
     stream.getTracks().forEach((tr) => tr.stop());
     const mime = type.split(';')[0];
-    return { blob: new Blob(chunks, { type: mime }), ext: mime === 'video/mp4' ? 'mp4' : 'webm', type: mime };
+    const raw = new Blob(chunks, { type: mime });
+    if (mime !== 'video/mp4' || typeof Mp4Muxer === 'undefined') {
+      return { blob: raw, ext: mime === 'video/mp4' ? 'mp4' : 'webm', type: mime, method: 'recorder', warning: 'webm' };
+    }
+    try {
+      const fixed = await fixMp4(raw);
+      return { blob: fixed.blob, ext: 'mp4', type: 'video/mp4', method: 'recorder' };
+    } catch (e) {
+      return { blob: raw, ext: 'mp4', type: 'video/mp4', method: 'recorder', warning: 'fragmented' };
+    }
   }
 
   async function encode(formatKey, imgs, plan, caption, onProgress, opts = {}) {
     const fmt = formatFor(formatKey, plan);
     await ensureFonts(caption);
-    const cfg = await pickCodec(fmt);
-    if (cfg) return encodeWebCodecs(cfg, fmt, imgs, plan, caption, onProgress, opts);
+    const cands = await codecCandidates(fmt);
+    const audio = cands.length && opts.audio !== false ? await silentAac(fmt.dur) : null;
+    let lastErr = null;
+    // 依序嘗試：各編碼設定（先含靜音軌，失敗再不含）
+    const tries = cands.flatMap((cfg) => (audio ? [[cfg, audio], [cfg, null]] : [[cfg, null]]));
+    for (const [cfg, aud] of tries) {
+      try {
+        const r = await encodeWebCodecs(cfg, fmt, imgs, plan, caption, onProgress, opts, aud);
+        return { ...r, method: 'webcodecs', codec: cfg.codec, audio: !!aud };
+      } catch (e) { lastErr = e; console.warn('影片編碼失敗，改用下一種設定', cfg, !!aud, e); }
+    }
+    if (lastErr) console.warn('WebCodecs 全部失敗，改用瀏覽器錄影', lastErr);
     return encodeRecorder(fmt, imgs, plan, caption, onProgress, opts);
   }
 
@@ -785,7 +977,7 @@
   window.NailVideo = {
     FORMATS, TEMPLATES: TEMPLATES.map(({ key, label, bar }) => ({ key, label, bar })), FPS, BARS, CAPTION_STYLES,
     TRANSITIONS, transitionLabel: (k) => TX_LABEL[k] || k, formatFor, MAX_PHOTOS: 4,
-    loadImages, makePlan, drawFrame, encode, poster, ensureFonts,
+    loadImages, makePlan, drawFrame, encode, fixMp4, poster, ensureFonts,
     suggestCaption, shortDescription, moodOf,
   };
 })();
