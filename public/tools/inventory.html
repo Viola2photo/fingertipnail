@@ -505,7 +505,7 @@
         try {
           const { blob, ext } = await render(formatKey);
           downloadBlob(blob, `${item.id}_${safeName(item.name)}_${formatKey}_${NailVideo.formatFor(formatKey, plan).dur}s.${ext}`);
-          if (ext !== 'mp4') showToast('這個瀏覽器只能輸出 webm，IG/蝦皮建議改用 Chrome 或 Edge 產生 mp4', 'info');
+          if (ext !== 'mp4') showToast('這個瀏覽器只能輸出 webm，FB/IG/蝦皮建議改用 Chrome 或 Edge 產生 mp4', 'info');
         } catch (e) { console.error(e); showToast('影片產生失敗：' + (e.message || e), 'error'); }
       };
       const save = async () => {
@@ -627,6 +627,21 @@
                         <button key={f.key} disabled={!imgs} onClick={() => download(f.key)} className="bg-gray-100 disabled:opacity-40 py-3 rounded-xl text-[11px] font-black text-gray-700 hover:bg-gray-200">⬇ {f.label}<br /><span className="font-bold text-gray-400">{f.use}</span></button>
                       ))}
                     </div>
+                    <label className="block text-center text-[11px] font-black text-gray-500 hover:text-gray-800 cursor-pointer py-1">
+                      🔧 修復之前下載、FB 傳不上去的影片（顯示長度 00:00:00 的檔案）
+                      <input type="file" accept="video/mp4" multiple className="hidden" onChange={async (e) => {
+                        const files = [...e.target.files]; e.target.value = '';
+                        let fixed = 0, ok = 0;
+                        for (const file of files) {
+                          try {
+                            const r = await NailVideo.fixMp4(file);
+                            if (r.changed) { downloadBlob(r.blob, file.name.replace(/\.mp4$/i, '') + '_修復.mp4'); fixed++; } else ok++;
+                          } catch (err) { console.error(err); showToast(`${file.name} 無法修復：${err.message || err}，請重新產生影片`, 'error'); }
+                        }
+                        if (fixed) showToast(`已修復 ${fixed} 個檔案，下載的「_修復.mp4」就能上傳 FB`);
+                        if (ok) showToast(`${ok} 個檔案本來就是標準格式，不用修復`, 'info');
+                      }} />
+                    </label>
                   </div>
                 )}
               </div>
