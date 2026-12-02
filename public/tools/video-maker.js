@@ -104,12 +104,28 @@
     return d.length > 40 ? d.slice(0, 39) + '…' : d;
   }
 
+  // ---------- 轉場（參考 CapCut 官網 2026 熱門轉場：Cinematic Fade & Zoom、Smooth Swipe & Motion、
+  // Before & After、Slow Motion + Blur 等，挑適合美甲款式展示、不會太花俏的做法） ----------
+  const TRANSITIONS = [
+    { key: 'fade', label: '柔和溶接' },
+    { key: 'zoom', label: '推近轉場' },
+    { key: 'swipe', label: '滑動推移' },
+    { key: 'spin', label: '旋轉轉場' },
+    { key: 'blur', label: '柔焦模糊' },
+    { key: 'flash', label: '閃白' },
+    { key: 'iris', label: '圓形揭開' },
+    { key: 'glare', label: '光暈掃過' },
+    { key: 'wipe', label: '揭幕擦除' },
+  ];
+  const TX_LABEL = Object.fromEntries(TRANSITIONS.map((x) => [x.key, x.label]));
+  const TX_DUR = { fade: 0.9, zoom: 0.7, swipe: 0.55, spin: 0.6, blur: 0.9, flash: 0.5, iris: 0.9, glare: 0.9, wipe: 0.9 };
+
   // ---------- 模板 ----------
   // 每個模板回傳一串鏡頭 shots：{ img: 第幾張, dur: 相對長度, from/to: {z 放大, fx, fy 焦點}, kind, fx: 'sheen' }
   // trans：鏡頭之間的轉場秒數；caption：字卡可放的位置。
   const TEMPLATES = [
     {
-      key: 'push-pull', bar: 'cream', label: '細節推近→拉遠', caption: ['bottom', 'top'],
+      key: 'push-pull', tx: ['zoom', 'blur', 'fade'], bar: 'cream', label: '細節推近→拉遠', caption: ['bottom', 'top'],
       build: (r) => {
         const a = focal(r), b = focal(r);
         return { trans: 0.9, shots: [
@@ -119,17 +135,17 @@
       },
     },
     {
-      key: 'flat-to-hand', bar: 'wine', label: '平拍到上手', caption: ['bottom'],
+      key: 'flat-to-hand', tx: ['wipe', 'iris', 'swipe'], bar: 'wine', label: '平拍到上手', caption: ['bottom'],
       build: (r) => {
         const y = 0.4 + r() * 0.2, dir = r() < 0.5 ? 1 : -1;
-        return { trans: 1.0, wipe: true, shots: [
+        return { trans: 1.0, shots: [
           { img: 0, dur: 1, from: { z: 1.22, fx: 0.5 - 0.16 * dir, fy: y }, to: { z: 1.22, fx: 0.5 + 0.16 * dir, fy: y } },
           { img: 1, dur: 1.2, from: { z: 1.0, fx: 0.5, fy: 0.5 }, to: { z: jitter(r, 1.25, 0.1), ...focal(r) } },
         ] };
       },
     },
     {
-      key: 'hand-open', bar: 'cocoa', label: '上手開場', caption: ['top', 'bottom'],
+      key: 'hand-open', tx: ['zoom', 'swipe', 'glare'], bar: 'cocoa', label: '上手開場', caption: ['top', 'bottom'],
       build: (r) => {
         const b = focal(r), a = focal(r);
         return { trans: 0.8, shots: [
@@ -140,7 +156,7 @@
       },
     },
     {
-      key: 'sheen', bar: 'cream', label: '光澤柔光掃過', caption: ['bottom', 'top'],
+      key: 'sheen', tx: ['glare', 'fade', 'blur'], bar: 'cream', label: '光澤柔光掃過', caption: ['bottom', 'top'],
       build: (r) => {
         const a = focal(r), b = focal(r);
         return { trans: 1.0, shots: [
@@ -150,14 +166,14 @@
       },
     },
     {
-      key: 'split', bar: 'wine', label: '左右對照', caption: ['bottom'],
+      key: 'split', tx: ['swipe', 'iris'], bar: 'wine', label: '左右對照', caption: ['bottom'],
       build: (r) => ({ trans: 0.9, shots: [
         { kind: 'split', img: 0, img2: 1, dur: 1.2, from: { z: 1.05, ...focal(r) }, to: { z: jitter(r, 1.2, 0.08), ...focal(r) } },
         { img: 1, dur: 1, from: { z: 1.15, ...focal(r) }, to: { z: 1.0, fx: 0.5, fy: 0.5 } },
       ] }),
     },
     {
-      key: 'rhythm', bar: 'cocoa', label: '節奏剪接', caption: ['bottom', 'top'],
+      key: 'rhythm', tx: ['flash', 'swipe', 'zoom', 'spin'], bar: 'cocoa', label: '節奏剪接', caption: ['bottom', 'top'],
       build: (r) => {
         const shots = [];
         for (let i = 0; i < 5; i++) {
@@ -169,14 +185,14 @@
       },
     },
     {
-      key: 'editorial', bar: 'cream', label: '雜誌內框', caption: ['margin'],
+      key: 'editorial', tx: ['fade', 'blur', 'wipe'], bar: 'cream', label: '雜誌內框', caption: ['margin'],
       build: (r) => ({ trans: 1.0, kind: 'editorial', shots: [
         { kind: 'editorial', img: 0, dur: 1, from: { z: 1.0, ...focal(r) }, to: { z: jitter(r, 1.25, 0.08), ...focal(r) } },
         { kind: 'editorial', img: 1, dur: 1, from: { z: 1.2, ...focal(r) }, to: { z: 1.02, ...focal(r) } },
       ] }),
     },
     {
-      key: 'drift', bar: 'cocoa', label: '平移漫遊', caption: ['top', 'bottom'],
+      key: 'drift', tx: ['swipe', 'blur', 'glare'], bar: 'cocoa', label: '平移漫遊', caption: ['top', 'bottom'],
       build: (r) => {
         const d1 = r() < 0.5 ? 1 : -1, d2 = r() < 0.5 ? 1 : -1;
         return { trans: 1.0, shots: [
@@ -189,7 +205,7 @@
   const TEMPLATE_BY_KEY = Object.fromEntries(TEMPLATES.map((t) => [t.key, t]));
 
   // 選模板：'auto' 時從沒用過的裡隨機挑，避開這款上次用的（avoid 可以是陣列）
-  function makePlan({ template = 'auto', avoid = [], seed, captionStyle } = {}) {
+  function makePlan({ template = 'auto', avoid = [], seed, captionStyle, transition = 'auto', duration = 'std' } = {}) {
     seed = seed || Math.floor(Math.random() * 2 ** 31);
     const r = rng(seed);
     const avoidList = [].concat(avoid).filter(Boolean);
@@ -206,20 +222,56 @@
       captionStyle: captionStyle || 'bar', // 'bar' 底條（預設）或 'ink' 深色字
       bar: tpl.bar || 'cream',
       captionAlign: tpl.key === 'editorial' ? 'left' : (r() < 0.6 ? 'center' : 'left'),
+      // 每個鏡頭之間的轉場：從模板適合的轉場裡隨機排，也可以指定一種
+      transitions: TX_LABEL[transition] ? [transition] : Array.from({ length: 6 }, () => pick(r, tpl.tx || ['fade'])),
+      duration, // 'std' 標準長度、30 → 30 秒版
     };
   }
 
-  // 依影片秒數排出每個鏡頭的開始與結束
-  function timeline(plan, dur) {
+  // 長度：標準（方形 10 秒、直式／橫式 12 秒）或 30 秒
+  function formatFor(key, plan) {
+    const f = FORMATS[key];
+    return plan && Number(plan.duration) === 30 ? { ...f, dur: 30 } : f;
+  }
+
+  // 補鏡頭：照片比模板用到的多（最多 4 張）就補上沒出現的照片；影片較長時把整串鏡頭換個方向再跑一輪
+  function expandShots(plan, dur, n) {
+    const r = rng(plan.seed + 7);
+    let shots = plan.shots.slice();
+    const used = new Set(shots.map((x) => x.img % n));
+    for (let i = 0; i < n; i++) {
+      if (used.has(i)) continue;
+      const f = focal(r), push = r() < 0.5;
+      shots.push({ img: i, dur: 1, kind: plan.kind === 'editorial' ? 'editorial' : undefined,
+        from: { z: push ? 1.04 : 1.32, ...f }, to: { z: push ? 1.32 : 1.04, ...f } });
+    }
+    const body = dur - LOOP_TAIL;
+    const reps = Math.max(1, Math.round(body / (shots.length * 3.4)));
+    if (reps > 1) {
+      const base = shots;
+      shots = [];
+      for (let k = 0; k < reps; k++) base.forEach((x) => {
+        if (k % 2 === 0) shots.push(x);
+        else { const f = focal(r); shots.push({ ...x, from: { ...x.to, ...(x.from.fx === x.to.fx ? f : {}) }, to: { ...x.from, ...(x.from.fx === x.to.fx ? f : {}) } }); }
+      });
+    }
+    return shots;
+  }
+
+  // 依影片秒數排出每個鏡頭的開始、結束與轉場
+  function timeline(plan, dur, n = 3) {
+    const shots = expandShots(plan, dur, Math.max(1, n));
     const total = dur - LOOP_TAIL;
-    const sum = plan.shots.reduce((n, s) => n + s.dur, 0);
-    const trans = plan.trans;
-    const usable = total + trans * (plan.shots.length - 1);
+    const sum = shots.reduce((m, x) => m + x.dur, 0);
+    const fast = plan.trans < 0.3; // 節奏剪接：轉場短
+    const tx = shots.map((x, i) => (i === 0 ? null : plan.transitions ? plan.transitions[(i - 1) % plan.transitions.length] : 'fade'));
+    const trans = tx.map((k) => (k ? (fast ? 0.25 : TX_DUR[k] || plan.trans) : 0));
+    const usable = total + trans.reduce((m, x) => m + x, 0);
     let t = 0;
-    return plan.shots.map((s, i) => {
-      const len = (s.dur / sum) * usable;
-      const item = { ...s, start: t, end: t + len, trans: i === 0 ? 0 : trans };
-      t += len - trans;
+    return shots.map((x, i) => {
+      const len = Math.max((x.dur / sum) * usable, (trans[i] || 0) + (trans[i + 1] || 0) + 0.2);
+      const item = { ...x, start: t, end: t + len, trans: trans[i], tx: tx[i] };
+      t += len - (trans[i + 1] || 0);
       return item;
     });
   }
@@ -309,38 +361,100 @@
     return c;
   }
 
+  // 畫一個鏡頭（含柔焦底色與舞台）
+  function renderShot(ctx, W, H, imgs, plan, s, t, stage) {
+    const local = (t - s.start) / (s.end - s.start);
+    ctx.fillStyle = CREAM; ctx.fillRect(0, 0, W, H);
+    if (!stage) { drawShot(ctx, W, H, imgs, s, local, plan); return; }
+    ctx.imageSmoothingQuality = 'high';
+    drawCover(ctx, softOf(imgs[s.img % imgs.length]), 0, 0, W, H, { z: 1.1, fx: 0.5, fy: 0.5 });
+    ctx.fillStyle = 'rgba(246,239,233,0.55)'; ctx.fillRect(0, 0, W, H);
+    ctx.save();
+    roundRect(ctx, stage.x, stage.y, stage.w, stage.h, Math.min(W, H) * 0.025); ctx.clip();
+    ctx.translate(stage.x, stage.y);
+    drawShot(ctx, stage.w, stage.h, imgs, s, local, plan);
+    ctx.restore();
+  }
+
+  const buffers = [];
+  function bufferOf(i, W, H) {
+    let b = buffers[i];
+    if (!b || b.width !== W || b.height !== H) { b = buffers[i] = document.createElement('canvas'); b.width = W; b.height = H; }
+    const x = b.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.filter = 'none';
+    return [b, x];
+  }
+  const easeCubic = (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+  const canFilter = (c) => 'filter' in c;
+  function place(c, img, W, H, { s = 1, rot = 0, dx = 0, dy = 0, alpha = 1, blur = 0 } = {}) {
+    c.save();
+    c.globalAlpha = alpha;
+    if (blur > 0.4 && canFilter(c)) c.filter = `blur(${blur.toFixed(1)}px)`;
+    c.translate(W / 2 + dx, H / 2 + dy); c.rotate(rot); c.scale(s, s);
+    c.drawImage(img, -W / 2, -H / 2, W, H);
+    c.restore();
+  }
+  // A：上一個鏡頭、B：下一個鏡頭、k：0～1 轉場進度
+  const TX_FN = {
+    fade: (c, A, B, k, W, H) => { place(c, A, W, H); place(c, B, W, H, { alpha: ease(k) }); },
+    wipe: (c, A, B, k, W, H) => { // 由左往右揭開，邊緣柔和
+      place(c, A, W, H);
+      const x = ease(k) * W * 1.15, f = W * 0.15;
+      c.save(); c.beginPath(); c.rect(0, 0, Math.max(0, x - f), H); c.clip(); place(c, B, W, H); c.restore();
+      c.save(); c.beginPath(); c.rect(Math.max(0, x - f), 0, f, H); c.clip(); place(c, B, W, H, { alpha: 0.5 }); c.restore();
+    },
+    zoom: (c, A, B, k, W, H) => { // 推近轉場：舊畫面衝近淡出、新畫面從近拉回
+      const q = ease(k), blur = Math.sin(Math.PI * k) * Math.min(W, H) * 0.008;
+      place(c, A, W, H, { s: 1 + 0.45 * q, blur });
+      place(c, B, W, H, { s: 1.3 - 0.3 * q, alpha: clamp((k - 0.25) / 0.5, 0, 1), blur });
+    },
+    swipe: (c, A, B, k, W, H) => { // 滑動推移：加速→減速，帶一點動態模糊
+      const q = easeCubic(k), blur = Math.sin(Math.PI * k) * W * 0.006;
+      const dir = H > W ? 'y' : 'x', D = dir === 'x' ? W : H;
+      place(c, A, W, H, { [dir === 'x' ? 'dx' : 'dy']: -q * D, blur });
+      place(c, B, W, H, { [dir === 'x' ? 'dx' : 'dy']: (1 - q) * D, blur });
+    },
+    spin: (c, A, B, k, W, H) => { // 旋轉轉場：輕轉＋放大
+      const q = easeCubic(k), blur = Math.sin(Math.PI * k) * Math.min(W, H) * 0.01;
+      place(c, A, W, H, { s: 1 + 0.5 * q, rot: q * 0.45, alpha: 1 - clamp((k - 0.35) / 0.3, 0, 1), blur });
+      place(c, B, W, H, { s: 1.5 - 0.5 * q, rot: -(1 - q) * 0.45, alpha: clamp((k - 0.35) / 0.3, 0, 1), blur });
+    },
+    blur: (c, A, B, k, W, H) => { // 柔焦模糊溶接
+      const blur = Math.sin(Math.PI * k) * Math.min(W, H) * 0.014;
+      place(c, A, W, H, { blur }); place(c, B, W, H, { alpha: ease(k), blur });
+    },
+    flash: (c, A, B, k, W, H) => { // 閃白
+      place(c, k < 0.5 ? A : B, W, H);
+      c.save(); c.globalAlpha = Math.pow(1 - Math.abs(2 * k - 1), 1.5) * 0.9; c.fillStyle = '#FFFDF9'; c.fillRect(0, 0, W, H); c.restore();
+    },
+    iris: (c, A, B, k, W, H) => { // 圓形揭開（前後對照）
+      place(c, A, W, H);
+      const rr = ease(k) * Math.hypot(W, H) / 2;
+      c.save(); c.beginPath(); c.arc(W / 2, H / 2, Math.max(1, rr), 0, Math.PI * 2); c.clip(); place(c, B, W, H); c.restore();
+      if (k > 0.02 && k < 0.98) { c.save(); c.globalAlpha = 0.7 * Math.sin(Math.PI * k); c.strokeStyle = '#FFF6EE'; c.lineWidth = Math.min(W, H) * 0.006; c.beginPath(); c.arc(W / 2, H / 2, rr, 0, Math.PI * 2); c.stroke(); c.restore(); }
+    },
+    glare: (c, A, B, k, W, H) => { // 光暈掃過＋溶接
+      place(c, A, W, H); place(c, B, W, H, { alpha: ease(k) });
+      const cx = lerp(-0.4, 1.4, ease(k)) * W, w = Math.max(W, H) * 0.35;
+      const g = c.createLinearGradient(cx - w, 0, cx + w, H * 0.3);
+      g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, 'rgba(255,246,236,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      c.save(); c.globalCompositeOperation = 'screen'; c.globalAlpha = Math.sin(Math.PI * k); c.fillStyle = g; c.fillRect(0, 0, W, H); c.restore();
+    },
+  };
+
   function drawScene(ctx, W, H, imgs, plan, shots, t, withCaption = true) {
     ctx.fillStyle = CREAM; ctx.fillRect(0, 0, W, H);
     const stage = stageOf(W, H, plan, withCaption);
-    const r = Math.min(W, H) * 0.025;
-    for (const s of shots) {
-      if (t < s.start || t > s.end) continue;
-      const local = (t - s.start) / (s.end - s.start);
-      let alpha = 1, clipW = null;
-      if (s.trans > 0 && t < s.start + s.trans) {
-        const k = ease((t - s.start) / s.trans);
-        if (plan.wipe) clipW = k; else alpha = k;
-      }
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      if (clipW !== null) { // 柔和的由左往右揭開
-        const x = clipW * W * 1.25;
-        ctx.beginPath(); ctx.rect(0, 0, x, H); ctx.clip();
-      }
-      if (!stage) drawShot(ctx, W, H, imgs, s, local, plan);
-      else {
-        ctx.imageSmoothingQuality = 'high';
-        drawCover(ctx, softOf(imgs[s.img % imgs.length]), 0, 0, W, H, { z: 1.1, fx: 0.5, fy: 0.5 });
-        ctx.fillStyle = 'rgba(246,239,233,0.55)'; ctx.fillRect(0, 0, W, H);
-        ctx.save();
-        roundRect(ctx, stage.x, stage.y, stage.w, stage.h, r); ctx.clip();
-        ctx.translate(stage.x, stage.y);
-        drawShot(ctx, stage.w, stage.h, imgs, s, local, plan);
-        ctx.restore();
-      }
-      ctx.restore();
-    }
+    const active = shots.filter((s) => t >= s.start && t <= s.end);
+    if (!active.length) return;
+    const next = active[active.length - 1], prev = active.length > 1 ? active[active.length - 2] : null;
+    if (!prev || !next.trans || t >= next.start + next.trans) { renderShot(ctx, W, H, imgs, plan, next, t, stage); return; }
+    const k = clamp((t - next.start) / next.trans, 0, 1);
+    const [A, ax] = bufferOf(0, W, H), [B, bx] = bufferOf(1, W, H);
+    renderShot(ax, W, H, imgs, plan, prev, t, stage);
+    renderShot(bx, W, H, imgs, plan, next, t, stage);
+    (TX_FN[next.tx] || TX_FN.fade)(ctx, A, B, k, W, H);
   }
+
 
 
   // ---------- 字卡 ----------
@@ -461,12 +575,15 @@
     const segs = segmentsOf(cap);
     let byPlan = layoutCache.get(plan);
     if (!byPlan) { byPlan = new Map(); layoutCache.set(plan, byPlan); }
-    const key = `${fmt.key}|${idOf(imgs)}|${document.fonts ? document.fonts.status : ''}|${segs.map((s) => s.text).join('\u0001')}`;
+    const key = `${fmt.key}|${fmt.dur}|${idOf(imgs)}|${document.fonts ? document.fonts.status : ''}|${segs.map((s) => s.text).join('\u0001')}`;
     if (byPlan.has(key)) return byPlan.get(key);
 
     const start = 0.8, end = fmt.dur - LOOP_TAIL - 0.5;
+    // 三段輪流；影片較長時整組重複，每段約 4～5 秒
+    const rounds = segs.length ? Math.max(1, Math.round((end - start) / (segs.length * 4.5))) : 1;
+    segs.splice(0, segs.length, ...Array.from({ length: rounds }, () => segs).flat());
     const slot = segs.length ? (end - start) / segs.length : 0;
-    const shots = timeline(plan, fmt.dur);
+    const shots = timeline(plan, fmt.dur, imgs.length);
     const editorial = plan.captionPos === 'margin';
     let prev = null;
     const items = segs.map((seg, i) => {
@@ -551,9 +668,9 @@
   // ---------- 一格畫面 ----------
   const tailCache = new WeakMap();
   function drawFrame(ctx, formatKey, imgs, plan, caption, t, opts = {}) {
-    const fmt = FORMATS[formatKey];
+    const fmt = formatFor(formatKey, plan);
     const { w: W, h: H, dur } = fmt;
-    const shots = timeline(plan, dur);
+    const shots = timeline(plan, dur, imgs.length);
     const withCaption = opts.caption !== false && segmentsOf(caption).length > 0;
     drawScene(ctx, W, H, imgs, plan, shots, t, withCaption);
     // 最後淡回第一格：影片可以無縫循環
@@ -650,7 +767,7 @@
   }
 
   async function encode(formatKey, imgs, plan, caption, onProgress, opts = {}) {
-    const fmt = FORMATS[formatKey];
+    const fmt = formatFor(formatKey, plan);
     await ensureFonts(caption);
     const cfg = await pickCodec(fmt);
     if (cfg) return encodeWebCodecs(cfg, fmt, imgs, plan, caption, onProgress, opts);
@@ -659,7 +776,7 @@
 
   // 影片第一格當封面（jpg）
   function poster(formatKey, imgs, plan, caption) {
-    const fmt = FORMATS[formatKey];
+    const fmt = formatFor(formatKey, plan);
     const c = document.createElement('canvas'); c.width = fmt.w; c.height = fmt.h;
     drawFrame(c.getContext('2d'), formatKey, imgs, plan, caption, 2.5);
     return new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
@@ -667,6 +784,7 @@
 
   window.NailVideo = {
     FORMATS, TEMPLATES: TEMPLATES.map(({ key, label, bar }) => ({ key, label, bar })), FPS, BARS, CAPTION_STYLES,
+    TRANSITIONS, transitionLabel: (k) => TX_LABEL[k] || k, formatFor, MAX_PHOTOS: 4,
     loadImages, makePlan, drawFrame, encode, poster, ensureFonts,
     suggestCaption, shortDescription, moodOf,
   };
