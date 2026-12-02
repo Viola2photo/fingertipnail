@@ -52,12 +52,12 @@ test('開幕活動：1 副原價、全館免運；果凍膠不打折', () => {
   assert.deepStrictEqual([glue.shippingFee, glue.saleDiscount, glue.total], [0, 0, 60]);
 });
 
-test('開幕活動：2 副 500、第 3 副起每副 200', () => {
+test('開幕活動：2 副 500、3 副以上每副 200', () => {
   assert.strictEqual(calculateTotals([{ price: 450, quantity: 1 }, { price: 390, quantity: 1 }], '', OPENING_SALE).total, 500);
-  assert.strictEqual(calculateTotals([{ price: 450, quantity: 3 }], '', OPENING_SALE).total, 700);
+  assert.strictEqual(calculateTotals([{ price: 450, quantity: 3 }], '', OPENING_SALE).total, 600);
   const four = calculateTotals([{ price: 590, quantity: 2 }, { price: 300, quantity: 2 }], '', OPENING_SALE);
-  assert.deepStrictEqual([four.eventDiscount, four.total], [0, 900]);
-  assert.strictEqual(calculateTotals([{ price: 450, quantity: 6 }], '', OPENING_SALE).total, 1300);
+  assert.deepStrictEqual([four.eventDiscount, four.total], [0, 800]);
+  assert.strictEqual(calculateTotals([{ price: 450, quantity: 6 }], '', OPENING_SALE).total, 1200);
 });
 
 test('開幕活動：果凍膠不算件數，照原價加上去', () => {

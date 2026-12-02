@@ -361,20 +361,59 @@ function HeroAds({ onPick }) {
     </section>`;
 }
 
+// 開幕件數優惠（2 副 500、3 副以上每副 200）；config.js 沒設 pairPrice 就不顯示卡片小標與湊單提示
+const dealSale = () => (SITE.openingSale?.pairPrice && SITE.openingSale?.bulkPrice ? SITE.openingSale : null);
+
 function Card({ product: p, isNew }) {
   const stock = totalStock(p);
+  const sale = dealSale();
   return html`
     <a class="card" href=${`#/p/${p.docId}`}>
       <div class="arch">
         <${Photo} product=${p} />
         ${stock === 0 ? html`<span class="tag soldout">售完</span>` : stock === 1 ? html`<span class="tag">最後 1 件</span>` : isNew && html`<span class="tag">NEW</span>`}
+        ${sale && stock > 0 && html`<span class="deal-ribbon">任選 2 副 $${sale.pairPrice}</span>`}
       </div>
       <div class="card-body">
         <span class="card-shape">${p.shape}</span>
         <span class="card-name">${p.name}</span>
-        <span class="price">${money(p.price)}</span>
+        <span class="price-line"><span class="price">${money(p.price)}</span>${sale && stock > 0 && html`<span class="deal-chip">3 副起每副 $${sale.bulkPrice}</span>`}</span>
       </div>
     </a>`;
+}
+
+// ---------- 底部湊單提示：依購物車裡的穿戴甲副數（不含果凍膠）提醒再買幾副更划算 ----------
+// 只是提示，實際金額以結帳時伺服器計算為準
+function DealBar({ cart, onOpen }) {
+  const sale = dealSale();
+  if (!sale) return null;
+  const prices = [];
+  cart.filter((l) => !isGlue(l)).forEach((l) => { for (let i = 0; i < l.qty; i++) prices.push(Number(l.price) || 0); });
+  const n = prices.length;
+  const sum = prices.reduce((a, b) => a + b, 0);
+  const dealTotal = n < 2 ? sum : Math.min(sum, n === 2 ? sale.pairPrice : n * sale.bulkPrice);
+  const saved = sum - dealTotal;
+  const free = sale.freeShipping ? '全館免運' : '';
+  let main; let sub;
+  if (n === 0) {
+    main = html`${free}${free && '　'}<b>任選 2 副 $${sale.pairPrice}</b>`;
+    sub = `3 副以上每副只要 $${sale.bulkPrice}，3 副 $${sale.bulkPrice * 3}`;
+  } else if (n === 1) {
+    main = html`已選 1 副，<b>再挑 1 副，2 副只要 $${sale.pairPrice}</b>`;
+    sub = [`3 副以上每副 $${sale.bulkPrice}`, free].filter(Boolean).join('・');
+  } else {
+    main = html`已選 ${n} 副，活動價 <b>${money(dealTotal)}</b>${saved > 0 ? `（省 ${money(saved)}）` : ''}`;
+    sub = n === 2 ? `再加 1 副只多 $${sale.bulkPrice * 3 - sale.pairPrice}，3 副只要 $${sale.bulkPrice * 3}` : [`每多 1 副只要 $${sale.bulkPrice}`, free].filter(Boolean).join('・');
+  }
+  const meter = html`<span class="deal-meter" aria-hidden="true">${[0, 1, 2].map((i) => html`<i class=${i < n ? 'on' : ''}></i>`)}</span>`;
+  const body = html`${meter}<span class="deal-text"><span>${main}</span><small>${sub}</small></span>${n > 0 && html`<span class="deal-go">看購物車</span>`}`;
+  return html`
+    <div class="deal-bar-space" aria-hidden="true"></div>
+    <div class="deal-bar-wrap">
+      ${n > 0
+        ? html`<button type="button" class="deal-bar" onClick=${onOpen} aria-label="開幕優惠提示，打開購物車">${body}</button>`
+        : html`<div class="deal-bar" role="note">${body}</div>`}
+    </div>`;
 }
 
 // ---------- 果凍膠 ----------
@@ -914,6 +953,7 @@ function App() {
       ${route.name === 'page' && html`<${InfoPage} id=${route.id} />`}
     </main>
     <${Footer} />
+    ${route.name !== 'checkout' && !cartOpen && html`<${DealBar} cart=${liveCart} onOpen=${() => setCartOpen(true)} />`}
     ${loginOpen && !user && html`<${LoginDialog} onClose=${() => setLoginOpen(false)} />`}
     ${cartOpen && html`<${CartDrawer} cart=${liveCart} setCart=${setCart} onClose=${() => setCartOpen(false)} promo=${promo} setPromo=${setPromo} quote=${quote} />`}`;
 }

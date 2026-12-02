@@ -9,7 +9,7 @@
 
   const SITE = 'https://tiptipart.com';
   const BRAND = '指尖造藝';
-  const OFFER = ['全館免運', '任選 2 副 $500', '第 3 副起每副 $200'];
+  const OFFER = ['全館免運', '任選 2 副 $500', '3 副以上每副 $200'];
   const PICKUP = '7-11／全家取貨付款';
   const SIZES = 'XS／S／M／L 四種尺寸';
   const SELLING = [
