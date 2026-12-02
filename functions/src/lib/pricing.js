@@ -9,9 +9,9 @@ const ADDON_KEYWORD = '果凍膠';
 const isAddon = (line) => String(line.name || '').includes(ADDON_KEYWORD);
 
 // 開幕活動：全館免運＋件數優惠（取代任 4 件 1000）。果凍膠不打折、不算件數。
-// 2026-12-01 起：1 副原價、任選 2 副 500、第 3 副起每副加 200（3 副 700、4 副 900…）。活動期間優惠碼暫停。
+// 2026-12-02 起：1 副原價、任選 2 副 500、3 副以上每副 200（3 副 600、4 副 800…）。活動期間優惠碼暫停。
 // 活動結束把 enabled 改成 false，並同步修改前台 config.js 的 SITE.openingSale 與公告。
-const OPENING_SALE = { enabled: true, singleRate: 1, pairPrice: 500, extraPrice: 200, freeShipping: true, allowPromoCodes: false };
+const OPENING_SALE = { enabled: true, singleRate: 1, pairPrice: 500, bulkPrice: 200, freeShipping: true, allowPromoCodes: false };
 
 // 開幕活動的商品價（不含果凍膠）與折扣名稱
 function openingSalePrice(unitPrices, sale) {
@@ -22,7 +22,7 @@ function openingSalePrice(unitPrices, sale) {
     ? { price: Math.round(sum * sale.singleRate), name: `單件 ${Math.round(sale.singleRate * 10)} 折` }
     : { price: sum, name: '' };
   if (n === 2) return { price: sale.pairPrice, name: `任選 2 副 ${sale.pairPrice} 元` };
-  return { price: sale.pairPrice + (n - 2) * sale.extraPrice, name: `2 副 ${sale.pairPrice}，第 3 副起每副 ${sale.extraPrice}` };
+  return { price: n * sale.bulkPrice, name: `3 副以上每副 ${sale.bulkPrice} 元` };
 }
 
 const PROMO_CODES = {
