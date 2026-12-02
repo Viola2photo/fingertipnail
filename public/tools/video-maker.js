@@ -706,8 +706,8 @@
   async function codecCandidates(fmt) {
     if (typeof VideoEncoder === 'undefined' || typeof Mp4Muxer === 'undefined') return [];
     const out = [];
-    // 先用瀏覽器預設（可能用顯卡），再試純軟體編碼，有問題時自動換下一個
-    for (const hw of ['no-preference', 'prefer-software']) {
+    // 先用純軟體編碼（各電腦輸出一致、最相容），不行再交給瀏覽器（可能用顯卡），有問題時自動換下一個
+    for (const hw of ['prefer-software', 'no-preference']) {
       for (const codec of AVC_CODECS) {
         const cfg = { codec, width: fmt.w, height: fmt.h, bitrate: fmt.bitrate, framerate: FPS, hardwareAcceleration: hw, avc: { format: 'avc' } };
         try {
@@ -751,6 +751,35 @@
     });
   }
 
+  // 畫面轉成標準 BT.709、有限色域（limited range）的 I420，避免全色域（yuvj420p）在部分平台轉檔失敗
+  let yuvBuf = null;
+  function frameOf(ctx, fmt, i) {
+    const W = fmt.w, H = fmt.h, timestamp = Math.round((i * 1e6) / FPS), duration = Math.round(1e6 / FPS);
+    const rgba = ctx.getImageData(0, 0, W, H).data;
+    const cw = W >> 1, ch = H >> 1, ySize = W * H, cSize = cw * ch;
+    if (!yuvBuf || yuvBuf.length !== ySize + 2 * cSize) yuvBuf = new Uint8Array(ySize + 2 * cSize);
+    const Y = yuvBuf, U = ySize, V = ySize + cSize;
+    for (let y = 0; y < H; y++) {
+      let p = y * W * 4, o = y * W;
+      for (let x = 0; x < W; x++, p += 4) Y[o++] = (16 + 0.1826 * rgba[p] + 0.6142 * rgba[p + 1] + 0.0620 * rgba[p + 2] + 0.5) | 0;
+    }
+    for (let y = 0; y < ch; y++) {
+      for (let x = 0; x < cw; x++) {
+        const p0 = (2 * y * W + 2 * x) * 4, p1 = p0 + W * 4;
+        const r = (rgba[p0] + rgba[p0 + 4] + rgba[p1] + rgba[p1 + 4]) / 4;
+        const g = (rgba[p0 + 1] + rgba[p0 + 5] + rgba[p1 + 1] + rgba[p1 + 5]) / 4;
+        const b = (rgba[p0 + 2] + rgba[p0 + 6] + rgba[p1 + 2] + rgba[p1 + 6]) / 4;
+        const k = y * cw + x;
+        Y[U + k] = (128 - 0.1006 * r - 0.3386 * g + 0.4392 * b + 0.5) | 0;
+        Y[V + k] = (128 + 0.4392 * r - 0.3989 * g - 0.0403 * b + 0.5) | 0;
+      }
+    }
+    return new VideoFrame(yuvBuf, {
+      format: 'I420', codedWidth: W, codedHeight: H, timestamp, duration,
+      colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false },
+    });
+  }
+
   async function encodeWebCodecs(cfg, fmt, imgs, plan, caption, onProgress, opts, audio) {
     const canvas = document.createElement('canvas'); canvas.width = fmt.w; canvas.height = fmt.h;
     const ctx = canvas.getContext('2d'); ctx.imageSmoothingQuality = 'high';
@@ -763,7 +792,7 @@
       for (let i = 0; i < frames; i++) {
         if (failure) throw failure;
         drawFrame(ctx, fmt.key, imgs, plan, caption, i / FPS, opts);
-        const vf = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
+        const vf = frameOf(ctx, fmt, i);
         enc.encode(vf, { keyFrame: i % (FPS * 2) === 0 });
         vf.close();
         while (enc.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 5));
