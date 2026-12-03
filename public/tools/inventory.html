@@ -154,7 +154,8 @@
     const collectBatchChanges = (items, edits) => items.flatMap(item => {
       const e = edits[item.docId];
       if (!e) return [];
-      const change = { item, price: null, stock: {}, hashtags: null };
+      const change = { item, price: null, stock: {}, hashtags: null, description: null };
+      if (e.description !== undefined && e.description.trim() && e.description.trim() !== (item.description || '').trim()) change.description = e.description.trim();
       if (e.hashtags !== undefined && e.hashtags.trim() && e.hashtags.trim() !== (item.hashtags || '').trim()) change.hashtags = e.hashtags.trim();
       if (e.price !== undefined && e.price !== '' && Number(e.price) > 0 && Number(e.price) !== Number(item.price)) change.price = Number(e.price);
       SIZES.forEach(s => {
@@ -162,7 +163,7 @@
         const after = toCount(e.stock[s]);
         if (after !== Number(item.stock?.[s] || 0)) change.stock[s] = after;
       });
-      return change.price !== null || change.hashtags !== null || Object.keys(change.stock).length ? [change] : [];
+      return change.price !== null || change.hashtags !== null || change.description !== null || Object.keys(change.stock).length ? [change] : [];
     });
 
     // 盤點用 CSV（與「CSV 一鍵匯入」同一份範本）：依「編號」或「款式名稱」對到已上架的款，回傳要帶入批次修改的數字。
@@ -188,6 +189,8 @@
         if (price !== '' && Number(price) > 0) e.price = Number(price);
         const tags = String(row['流行熱搜標籤 (#)'] ?? row['標籤'] ?? '').trim();
         if (tags) e.hashtags = tags;
+        const desc = String(row['趨勢風格描述 (50字內)'] ?? row['描述'] ?? '').trim();
+        if (desc) e.description = desc;
         SIZES.forEach(s => {
           const v = String(row[s] ?? '').trim();
           if (v !== '' && !isNaN(Number(v))) e.stock = { ...e.stock, [s]: toCount(v) };
@@ -309,6 +312,7 @@
                 if (Object.keys(c.stock).length) patch.stock = stock;
                 if (c.price !== null) patch.price = c.price;
                 if (c.hashtags !== null) patch.hashtags = c.hashtags;
+                if (c.description !== null) patch.description = c.description;
                 if (Object.keys(patch).length) tx.update(refs[idx], patch);
               });
             });
@@ -349,7 +353,7 @@
             {csvReport && (
               <div className={`p-4 rounded-2xl text-xs font-bold space-y-1 ${csvReport.notes.length ? 'bg-orange-50 text-orange-800' : 'bg-blue-50 text-blue-800'}`}>
                 <div className="flex justify-between gap-2">
-                  <p className="font-black">📄 {csvReport.file}：已帶入 {csvReport.count} 款的價格／庫存／標籤（{changes.filter(c => c.hashtags !== null).length} 款標籤會更新），檢查黃色格子後按下方「儲存」才會更新網站。</p>
+                  <p className="font-black">📄 {csvReport.file}：已帶入 {csvReport.count} 款的價格／庫存／描述／標籤（{changes.filter(c => c.description !== null).length} 款描述、{changes.filter(c => c.hashtags !== null).length} 款標籤會更新），檢查黃色格子後按下方「儲存」才會更新網站。</p>
                   <button onClick={() => setCsvReport(null)} className="flex-shrink-0 font-black opacity-60 hover:opacity-100" aria-label="關閉">✕</button>
                 </div>
                 {csvReport.notes.map((t, i) => <p key={i}>⚠️ {t}</p>)}
