@@ -164,7 +164,61 @@
       return change.price !== null || Object.keys(change.stock).length ? [change] : [];
     });
 
+    // 盤點用 CSV（與「CSV 一鍵匯入」同一份範本）：依「編號」或「款式名稱」對到已上架的款，回傳要帶入批次修改的數字。
+    // 空白的格子＝不改；找不到或名稱重複的列另外回報。
+    const normName = (s) => String(s || '').replace(/\s+/g, '').trim();
+    const matchStockCsvRows = (rows, allItems) => {
+      const byId = new Map(allItems.filter(i => i.id).map(i => [String(i.id).trim(), i]));
+      const byName = new Map();
+      allItems.forEach(i => { const k = normName(i.name); if (k) byName.set(k, [...(byName.get(k) || []), i]); });
+      const edits = {}; const missing = []; const duplicated = [];
+      rows.forEach(row => {
+        const id = String(row['編號'] || '').trim();
+        const name = normName(row['款式名稱'] || row['名稱']);
+        let item = id ? byId.get(id) : null;
+        if (!item && name) {
+          const found = byName.get(name) || [];
+          if (found.length > 1) { duplicated.push(row['款式名稱'] || name); return; }
+          item = found[0];
+        }
+        if (!item) { if (name || id) missing.push(row['款式名稱'] || id); return; }
+        const e = {};
+        const price = String(row['價格'] ?? '').trim();
+        if (price !== '' && Number(price) > 0) e.price = Number(price);
+        SIZES.forEach(s => {
+          const v = String(row[s] ?? '').trim();
+          if (v !== '' && !isNaN(Number(v))) e.stock = { ...e.stock, [s]: toCount(v) };
+        });
+        if (Object.keys(e).length) edits[item.docId] = { ...edits[item.docId], ...e, stock: { ...edits[item.docId]?.stock, ...e.stock } };
+      });
+      return { edits, missing, duplicated };
+    };
+
     const BatchEditor = ({ items, allItems, onClose, showToast }) => {
+      const stockCsvRef = useRef(null);
+      const [csvReport, setCsvReport] = useState(null);
+      const handleStockCsv = (ev) => {
+        const file = ev.target.files[0];
+        ev.target.value = '';
+        if (!file) return;
+        Papa.parse(file, {
+          header: true, skipEmptyLines: true,
+          complete: (results) => {
+            const { edits: found, missing, duplicated } = matchStockCsvRows(results.data, allItems);
+            const n = Object.keys(found).length;
+            setEdits(prev => {
+              const next = { ...prev };
+              Object.entries(found).forEach(([docId, e]) => { next[docId] = { ...next[docId], ...e, stock: { ...next[docId]?.stock, ...e.stock } }; });
+              return next;
+            });
+            const notes = [];
+            if (missing.length) notes.push(`找不到這 ${missing.length} 款（新款請用「＋」→「CSV 一鍵匯入」建立）：${missing.join('、')}`);
+            if (duplicated.length) notes.push(`這些名稱在系統裡有兩款以上，請在 CSV 填「編號」再匯入：${duplicated.join('、')}`);
+            setCsvReport({ file: file.name, count: n, notes });
+            showToast(`已帶入 ${n} 款的數字（尚未儲存）`, 'info');
+          }
+        });
+      };
       const [edits, setEdits] = useState({});
       const [selected, setSelected] = useState({});
       const [bulkPrice, setBulkPrice] = useState('');
@@ -281,8 +335,22 @@
                 <h2 className="font-black text-base">✏️ 批次修改價格／庫存</h2>
                 <p className="text-xs text-gray-400 font-bold mt-1">可直接在下方每一款改數字，或勾選多款後一次套用。改過的格子會變黃色，按「儲存」才會更新到網站。</p>
               </div>
-              <button onClick={handleClose} className="flex-shrink-0 bg-gray-100 text-gray-600 px-4 py-2 rounded-full font-black text-xs hover:bg-gray-200">離開</button>
+              <div className="flex flex-shrink-0 gap-2">
+                <button onClick={() => stockCsvRef.current.click()} className="bg-blue-50 text-blue-600 border border-blue-200 px-4 py-2 rounded-full font-black text-xs hover:bg-blue-600 hover:text-white">📄 用 CSV 帶入</button>
+                <input type="file" accept=".csv" ref={stockCsvRef} onChange={handleStockCsv} className="hidden" />
+                <button onClick={handleClose} className="bg-gray-100 text-gray-600 px-4 py-2 rounded-full font-black text-xs hover:bg-gray-200">離開</button>
+              </div>
             </div>
+
+            {csvReport && (
+              <div className={`p-4 rounded-2xl text-xs font-bold space-y-1 ${csvReport.notes.length ? 'bg-orange-50 text-orange-800' : 'bg-blue-50 text-blue-800'}`}>
+                <div className="flex justify-between gap-2">
+                  <p className="font-black">📄 {csvReport.file}：已帶入 {csvReport.count} 款的價格／庫存，檢查黃色格子後按下方「儲存」才會更新網站。</p>
+                  <button onClick={() => setCsvReport(null)} className="flex-shrink-0 font-black opacity-60 hover:opacity-100" aria-label="關閉">✕</button>
+                </div>
+                {csvReport.notes.map((t, i) => <p key={i}>⚠️ {t}</p>)}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className="bg-gray-50 p-4 rounded-2xl min-w-0">
