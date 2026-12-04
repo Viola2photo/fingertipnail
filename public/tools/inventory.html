@@ -388,7 +388,7 @@
       const url = await uploadVideoBlob(blob, item.id, ext);
       return { entry: { id: Math.random().toString(36).substr(2, 9), type: 'video', url, generated: true, template: plan.template, ratio: '1:1', createdAt: new Date().toISOString() }, template: plan.template };
     };
-    const sourcesFor = (item, localFiles) => imageMediaOf(item).slice(0, NailVideo.MAX_PHOTOS).map(m => localFiles[m.id] || m.url);
+    const sourcesFor = (item, localFiles) => imageMediaOf(item).slice(0, NailVideo.MAX_PHOTOS).map(m => [localFiles[m.id], m.url]); // 電腦原圖讀不到時改用雲端那張
 
     const MediaThumb = ({ m }) => m.type === 'video'
       ? <div className="w-full h-full relative bg-black"><video src={m.url} muted playsInline preload="metadata" className="w-full h-full object-cover" /><span className="absolute bottom-1 right-1 text-[9px] font-black bg-black/60 text-white px-1.5 py-0.5 rounded">🎬 影片</span></div>
@@ -441,20 +441,26 @@
       const [fmt, setFmt] = useState('square');
       const [imgs, setImgs] = useState(null);
       const [loadError, setLoadError] = useState('');
+      const [skipped, setSkipped] = useState([]); // 讀不到、先略過的照片 { thumb, message }
       const [busy, setBusy] = useState(null); // { label, progress }
       const canvasRef = useRef(null);
       const fileRef = useRef(null);
 
-      const chosen = [...selected.map(id => photos.find(m => m.id === id)).filter(Boolean).map(m => ({ id: m.id, src: localFiles[m.id] || m.url, thumb: m.url })),
+      const chosen = [...selected.map(id => photos.find(m => m.id === id)).filter(Boolean).map(m => ({ id: m.id, src: [localFiles[m.id], m.url], thumb: m.url })),
                       ...extra.filter(x => selected.includes(x.id)).map(x => ({ id: x.id, src: x.file, thumb: x.url }))];
       const chosenKey = chosen.map(c => c.id).join(',');
 
       useEffect(() => {
         let alive = true;
-        setImgs(null); setLoadError('');
+        setImgs(null); setLoadError(''); setSkipped([]);
         if (!chosen.length) return;
-        NailVideo.loadImages(chosen.map(c => c.src))
-          .then(list => { if (alive) setImgs(list); })
+        NailVideo.loadImagesSafe(chosen.map(c => c.src))
+          .then(({ imgs: list, failed }) => {
+            if (!alive) return;
+            setSkipped(failed.map(f => ({ thumb: chosen[f.index].thumb, message: f.error && f.error.message || '照片讀取失敗' })));
+            if (list.length) setImgs(list);
+            else { const err = failed[0] && failed[0].error || {}; setLoadError(err.code === 'CORS' ? CORS_HELP : ('照片讀取失敗：' + (err.message || '請換一張照片'))); }
+          })
           .catch(err => { if (alive) setLoadError(err.code === 'CORS' ? CORS_HELP : (err.message || '照片讀取失敗')); });
         return () => { alive = false; };
       }, [chosenKey]);
@@ -549,6 +555,14 @@
                     : !imgs ? <p className="p-6 text-xs font-bold text-gray-400">照片載入中…</p>
                     : <canvas ref={canvasRef} className="block max-w-full" style={{ maxHeight: '55vh', aspectRatio: `${F.w} / ${F.h}` }} />}
                 </div>
+                {skipped.length > 0 && !loadError && (
+                  <div className="bg-amber-50 text-amber-800 rounded-xl p-3 text-[11px] font-bold space-y-1">
+                    <p>有 {skipped.length} 張照片讀不到，影片先不用它們：</p>
+                    {skipped.map((x, i) => (
+                      <div key={i} className="flex items-center gap-2"><img src={x.thumb} className="w-8 h-8 rounded object-cover" alt="" /><span>{x.message}</span></div>
+                    ))}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[10px] font-black text-gray-400">長度</span>
                   {[['std', '標準（10～12 秒）'], ['30', '30 秒']].map(([k, label]) => (

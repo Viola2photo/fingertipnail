@@ -38,27 +38,89 @@
   // ---------- 讀照片 ----------
   // 網站上的照片要能讀進畫布，雲端儲存空間需要先設定一次 CORS（見 docs/影片功能設定.md）。
   // 讀不到時會丟出 code = 'CORS' 的錯誤，畫面上可改用「從電腦選照片」。
-  async function loadOne(src) {
-    let blob;
-    if (src instanceof Blob) blob = src;
-    else {
-      let res;
-      try { res = await fetch(src, { mode: 'cors', cache: 'no-store' }); }
-      catch (e) { const err = new Error('照片讀取被瀏覽器擋下（雲端照片尚未開放讀取）'); err.code = 'CORS'; throw err; }
-      if (!res.ok) throw new Error('照片下載失敗 ' + res.status);
-      blob = await res.blob();
-    }
-    const bmp = await createImageBitmap(blob);
-    // 大照片先縮到長邊 2160，省記憶體
-    const max = 2160, s = Math.min(1, max / Math.max(bmp.width, bmp.height));
-    if (s >= 1) return bmp;
+  const MAX_SIDE = 2160; // 大照片先縮到長邊 2160，省記憶體
+
+  async function fetchBlob(src) {
+    let res;
+    try { res = await fetch(src, { mode: 'cors', cache: 'no-store' }); }
+    catch (e) { const err = new Error('照片讀取被瀏覽器擋下（雲端照片尚未開放讀取）'); err.code = 'CORS'; throw err; }
+    if (!res.ok) throw new Error('照片下載失敗 ' + res.status);
+    return res.blob();
+  }
+
+  function shrink(source, w, h) {
+    const s = Math.min(1, MAX_SIDE / Math.max(w, h));
     const c = document.createElement('canvas');
-    c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
-    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, c.width, c.height);
-    bmp.close && bmp.close();
+    c.width = Math.max(1, Math.round(w * s)); c.height = Math.max(1, Math.round(h * s));
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(source, 0, 0, c.width, c.height);
     return c;
   }
-  const loadImages = (list) => Promise.all(list.map(loadOne));
+
+  // 用 <img> 解碼（上傳時壓縮照片也是用這個方式，能讀的格式較多、超大照片也較不會失敗）
+  function decodeWithImg(blob) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        try { resolve(shrink(img, img.naturalWidth, img.naturalHeight)); }
+        catch (e) { reject(e); }
+        finally { URL.revokeObjectURL(url); }
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('decode')); };
+      img.src = url;
+    });
+  }
+
+  async function sniff(blob) {
+    const b = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+    const str = String.fromCharCode(...b);
+    if (b[0] === 0x50 && b[1] === 0x4b) return 'zip';
+    if (str.slice(4, 8) === 'ftyp' && /heic|heix|heif|mif1|msf1|hevc/.test(str.slice(8, 12))) return 'heic';
+    return '';
+  }
+
+  async function decodeBlob(blob) {
+    try {
+      const bmp = await createImageBitmap(blob);
+      if (Math.max(bmp.width, bmp.height) <= MAX_SIDE) return bmp;
+      const c = shrink(bmp, bmp.width, bmp.height);
+      bmp.close && bmp.close();
+      return c;
+    } catch (e) {
+      try { return await decodeWithImg(blob); }
+      catch (e2) {
+        const kind = await sniff(blob).catch(() => '');
+        const msg = kind === 'zip' ? '這個檔案是壓縮檔（zip），不是照片'
+          : kind === 'heic' ? '這張是 HEIC 格式（iPhone 照片），瀏覽器讀不了，請先轉成 JPG'
+          : '這張照片的格式瀏覽器讀不了，請改用 JPG 或 PNG';
+        const err = new Error(msg); err.code = 'DECODE'; throw err;
+      }
+    }
+  }
+
+  // src 可以是網址、File，或多個候選（例如 [電腦原圖, 雲端網址]），依序試到成功為止
+  async function loadOne(src) {
+    const list = (Array.isArray(src) ? src : [src]).filter(Boolean);
+    const errs = [];
+    for (const s of list) {
+      try { return await decodeBlob(s instanceof Blob ? s : await fetchBlob(s)); }
+      catch (e) { errs.push(e); }
+    }
+    throw errs.find((e) => e.code === 'DECODE') || errs[errs.length - 1] || new Error('沒有照片');
+  }
+
+  // 一張讀不到不會整個失敗：回傳讀得到的照片，失敗的放在 failed（index 與原因）
+  async function loadImagesSafe(list) {
+    const results = await Promise.allSettled(list.map(loadOne));
+    const imgs = [], failed = [];
+    results.forEach((r, i) => (r.status === 'fulfilled' ? imgs.push(r.value) : failed.push({ index: i, error: r.reason })));
+    return { imgs, failed };
+  }
+  const loadImages = async (list) => {
+    const { imgs, failed } = await loadImagesSafe(list);
+    if (!imgs.length && failed.length) throw failed[0].error;
+    return imgs;
+  };
 
   // ---------- 字卡文案 ----------
   const MOODS = [
@@ -1006,7 +1068,7 @@
   window.NailVideo = {
     FORMATS, TEMPLATES: TEMPLATES.map(({ key, label, bar }) => ({ key, label, bar })), FPS, BARS, CAPTION_STYLES,
     TRANSITIONS, transitionLabel: (k) => TX_LABEL[k] || k, formatFor, MAX_PHOTOS: 4,
-    loadImages, makePlan, drawFrame, encode, fixMp4, poster, ensureFonts,
+    loadImages, loadImagesSafe, makePlan, drawFrame, encode, fixMp4, poster, ensureFonts,
     suggestCaption, shortDescription, moodOf,
   };
 })();
