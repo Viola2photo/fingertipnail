@@ -2,6 +2,7 @@
 import { html, render, useState, useEffect, useMemo, useRef, useCallback } from '../vendor/preact-htm.module.js';
 import { SITE, SIZES, SHAPE_GROUPS, MOODS, ORDER_STATUS, HERO_ADS } from './config.js';
 import { PAGES, GLUE_PAGE, GUIDE_PAGE } from './pages.js';
+import { trackPageView, trackViewItem, trackAddToCart, trackBeginCheckout, trackAddPaymentInfo, trackPurchase } from './analytics.js';
 import { auth, watchUser, login, loginWithLine, loginWithToken, logout, watchProducts, watchMyOrders } from './firebase.js';
 
 // ---------- 工具 ----------
@@ -567,6 +568,7 @@ function ProductPage({ id, products, loading, addToCart, glue, cart }) {
   useEffect(() => { setSize(firstOpen); setQty(1); setPhoto(0); setAdded(false); }, [id, firstOpen]);
   // 從清單點進來時畫面會停在原本捲動的位置（看到的是下方推薦款），所以先捲回頂端看商品資訊
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }); }, [id]);
+  useEffect(() => { if (p) trackViewItem(p); }, [id, Boolean(p)]);
 
   if (loading) return html`<div class="container section"><div class="empty">載入中…</div></div>`;
   if (!p || p.status === 'N') return html`<div class="container section"><div class="empty">找不到這個款式，可能已經下架。<br /><a href="#/">回到首頁</a></div></div>`;
@@ -743,6 +745,14 @@ function Checkout({ cart, user, quote, promo, glue, addToCart }) {
     return () => window.removeEventListener('message', onMessage);
   }, []);
 
+  // 進結帳頁記一次（等金額算好再記，才是實際要付的金額）
+  const checkoutTracked = useRef(false);
+  useEffect(() => {
+    if (checkoutTracked.current || !cart.length || quote.loading || !quote.totals) return;
+    checkoutTracked.current = true;
+    trackBeginCheckout(cart, quote.totals.total);
+  }, [cart.length, quote.loading, quote.totals]);
+
   if (!cart.length) return html`<div class="container section"><div class="empty">購物車是空的。<br /><a href="#/">去挑選款式</a></div></div>`;
 
   const storeOk = store && store.subType === method;
@@ -755,6 +765,7 @@ function Checkout({ cart, user, quote, promo, glue, addToCart }) {
     if (!storeOk) return setError('請先選擇取貨門市');
     if (!validPickupName(form.name)) return setError('姓名請填證件上的姓名：中文 2～5 字，或英文 4～10 個字母');
     setBusy(true);
+    trackAddPaymentInfo(cart, quote.totals?.total, payment === 'cod' ? '超商取貨付款' : '信用卡');
     try {
       const res = await postJson('/api/checkout', {
         items: cart.map((l) => ({ id: l.id, size: l.size, quantity: l.qty })),
@@ -917,10 +928,14 @@ function App() {
       : result === 'cod'
         ? `訂單 ${params.get('no') || ''} 已成立！我們會盡快出貨，包裹到店後請到門市付款取貨。`
         : `訂單 ${params.get('no') || ''} 已建立，尚未完成付款。可到「我的訂單」查看狀態。`);
-    if (result === 'success' || result === 'cod') setCart([]);
+    if (result === 'success' || result === 'cod') { trackPurchase(params.get('no') || ''); setCart([]); }
     history.replaceState(null, '', `${location.pathname}#/orders`);
     setRoute({ name: 'orders' });
   }, []);
+
+  // GA4：每次換頁記一次頁面瀏覽（放在上面處理網址的程式之後，網址才是乾淨的）
+  const routeKey = route.name === 'product' ? `product:${route.id}` : route.name === 'page' ? `page:${route.id}` : route.name;
+  useEffect(() => { trackPageView(); }, [routeKey]);
 
   // 商品價格、名稱、照片以最新資料為準
   const liveCart = cart.map((l) => {
@@ -931,6 +946,7 @@ function App() {
   const glue = useMemo(() => products.find((p) => p.status !== 'N' && isGlue(p)), [products]);
 
   const addToCart = (p, size, qty) => {
+    trackAddToCart(p, size, qty);
     const existing = cart.find((l) => l.id === p.docId && l.size === size);
     const max = Number(p.stock?.[size] || 0);
     const next = existing
