@@ -11,6 +11,8 @@ export const SITE = {
     points: ['手工穿戴甲，款式多元現貨供應', '3 分鐘換一雙美甲', 'XS–L 四種尺寸', '7-11／全家取貨付款'],
   },
   contactEmail: 'hello@tiptipart.com',
+  // Google Analytics 4 評估 ID（tiptipart.com 專用，不要和其他網站共用）；改成 '' 就停止追蹤
+  ga4Id: 'G-LS2SEGC1ZY',
   announcement: '🎉 全館免運 ・ 任選 2 副 $500 ・ 3 副以上每副 $200',
   // 開幕活動（全館免運＋件數優惠）：實際價格在 functions/src/lib/pricing.js 的 OPENING_SALE，兩邊要一起改。
   // 活動期間優惠碼暫停，購物車不顯示優惠碼欄位。活動結束改成 null，並把上面的公告改回來。
